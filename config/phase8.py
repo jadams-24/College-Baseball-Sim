@@ -5,7 +5,8 @@ GUESSES.md.
 from __future__ import annotations
 
 FEATURES = {"classes": True,
-            "development": True}              # every player carries a class year on the five-year clock (engine.roster)
+            "development": True,
+            "camp": True}              # every player carries a class year on the five-year clock (engine.roster)
 
 
 def on(feature: str) -> bool:
@@ -158,3 +159,13 @@ def development() -> dict:
                 mean[role][c] = {r: (float(d["aging_by_class"][role][c][m[r]]["delta_mean"]) - float(d["survivor_bias"][role][c][m[r]]["rtm_bias_logit"])) if r in m else 0.0 for r in RATES}
         _DEV = {"mean": mean}
     return _DEV
+
+
+# ---- camp and cuts: more players than roster spots (engine.roster cut_roster) ----------------------------------
+# Owner decision 2026-11-26: rosters deeper than the players who appear, so cuts bind (keep the raw freshman or the
+# polished senior). Each offseason a program brings in more players than it has openings; the extras compete in camp
+# and the roster is cut back to the size the engine plays with before the season.
+# GUESS, both: real fall rosters run about 40 to 45 against the 34-man limit, with no count by side in the repository.
+CAMP_EXTRA = {"bat": 3, "pit": 3}
+# AI programs cut the lowest current value among bench batters, relievers and the camp extras (never a regular or a
+# starter), value as engine.league ranks them.  GUESS: they ignore potential.

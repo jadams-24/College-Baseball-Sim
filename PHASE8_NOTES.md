@@ -284,3 +284,16 @@ base-running components). Newcomers arrive lower the same way, so each group's l
 offseasons Glove 49.8, Arm 50.1, Speed 50.0 (50.1, 50.3, 50.0 in the draw), mean error log-odds +.006; by class Glove
 runs Fr 46.8 to 5th 53.5, relievers' Stamina 47.9 to 52.7. Gap and Hold still do not develop.
 
+## Camp and cuts (2026-11-28)
+
+Each offseason every team brings in `CAMP_EXTRA` more players than it has openings (3 bench-type batters and 3
+relievers from their own donor league, classes from the same mix) and cuts back to the size the engine plays with.
+The AI cuts the lowest current value among bench batters, relievers and the extras; a held team (the user's) keeps
+its camp in `league.camps` until `cut_roster`. Rules (`check_cuts`): cut as many on each side as there are extras,
+keep a player at every fielding position. A cut regular's job goes to the best hitter left at his position, a cut
+DH's to the best bench bat, a cut starter's to the best arm of the group below (he keeps his Stamina rating).
+Six offseasons: the AI cuts about 2 returning players a team each year (the other 4 cuts are extras); role-group
+means of every rate stay within .037 logit of the draw; class shares within .03 of the 2025 rosters' (the newcomers'
+class mix does not count the cuts yet: balancing pass). The first season is untouched (log hash and stat lines equal
+main's). An offseason takes about 12 s.
+
