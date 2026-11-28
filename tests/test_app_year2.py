@@ -38,11 +38,12 @@ def test_next_year_turns_the_roster_over_and_plays():
     assert len(d.history) == 1 and d.history[0]["year"] == 1
     now = d.team.batters + dm.staff(d.team)
     back = [p for p in now if p.uid in before]
-    assert len(back) + len(off["arrived"]) == len(now) == len(before) and len(off["left"]) == len(off["arrived"]) > 0
+    cut_back = [g for g in off["cut"] if g[0] in before]          # returning players cut in camp (the AI's cuts here)
+    assert len(back) + len(off["arrived"]) == len(now) == len(before) and len(off["left"]) + len(cut_back) == len(off["arrived"]) > 0
     for p in back:
         y0, z0, pid0 = before[p.uid]
         assert phase8.CLASSES.index(p.year) == phase8.CLASSES.index(y0) + 1 and p.pid == pid0 and p.last_dev is not None      # he developed (engine.roster)
-    assert {x[0] for x in off["left"]} == set(before) - {p.uid for p in back}
+    assert {x[0] for x in off["left"]} | {g[0] for g in cut_back} == set(before) - {p.uid for p in back}
     assert all(sum(r) == 0 for r in d.bstats) and d.hub()["record"] == [0, 0]
     if d.pref_lineup is not None:                       # kept only when all nine are back
         assert all(d._player(pid).uid in before for pid in d.pref_lineup)
@@ -104,7 +105,9 @@ def test_players_leaving_and_persuasion():
     off = d.new_year()
     now = {p.pid: p.uid for p in d.team.batters + dm.staff(d.team)}
     kept = {pid for pid, ok in got.items() if ok}
-    assert {pid for pid in uid if now[pid] != uid[pid]} == {pid for pid in uid if not plan[pid]["stays"]} - kept
+    cut_uids = {g[0] for g in off["cut"]}                           # the AI made this user's camp cuts (new_year)
+    changed = {pid for pid in uid if now[pid] != uid[pid]}
+    assert changed - {pid for pid in uid if uid[pid] in cut_uids} == {pid for pid in uid if not plan[pid]["stays"]} - kept - {pid for pid in uid if uid[pid] in cut_uids}
     assert off["persuaded"] == len(kept) and d.persuade == {} and all(len(x) == 6 for x in off["left"])
 
 
@@ -137,3 +140,47 @@ def test_development_on_the_roster_and_player_page():
     assert pg["dev"] == back[0]["dev"]
     d2 = dm.load_bytes(cfg, dm.save_bytes(d))
     assert dm.roster_json(d2)["batters"][0]["dev"] == r2["batters"][0]["dev"]
+
+
+def test_camp_and_the_users_cuts():
+    """The offseason stops at the user's camp: the roster and the extras, how many to cut, the AI's suggestion; bad
+    cuts are refused; the user's cuts are the ones made; the next season starts; a save in camp loads in camp."""
+    cfg = phase2.load()
+    d = dm.Dynasty(cfg, 13, "t")
+    d.start(TID)
+    d.advance("game", True)
+    d.sim_game()
+    d.stage = "done"
+    with pytest.raises(ValueError):
+        dm.camp_json(d)
+    off = d.begin_offseason()
+    assert d.camp_open() and d.year == 1 and d.stage == "done" and dm.summary_json(d)["camp"]
+    c = dm.camp_json(d)
+    need = phase8.CAMP_EXTRA
+    assert c["need"] == need and len(c["players"]) == c["roster"] + sum(need.values()) and c["year"] == 2
+    assert sum(x["status"] == "camp" for x in c["players"]) == sum(need.values()) and {x["status"] for x in c["players"]} == {"camp", "new", "returning"}
+    assert all((x["line"] is not None) == (x["status"] == "returning") for x in c["players"])
+    assert len(c["auto"]) == sum(need.values()) and len({x["uid"] for x in c["players"]}) == len(c["players"])
+    for bad in (dm.leaving_json, lambda dd: dd.begin_offseason(), lambda dd: dd.persuade_player(0)):
+        with pytest.raises(ValueError):
+            bad(d)
+    with pytest.raises(ValueError):
+        d.finish_offseason(c["auto"][:-1])
+    assert d.camp_open()
+    d2 = dm.load_bytes(cfg, dm.save_bytes(d))
+    assert d2.camp_open() and dm.camp_json(d2)["players"] == c["players"]
+    # the user's own cuts: a returning bench bat and a returning reliever instead of two of the AI's picks
+    by = {x["uid"]: x for x in c["players"]}
+    auto_b = [u for u in c["auto"] if by[u]["side"] == "bat"]; auto_p = [u for u in c["auto"] if by[u]["side"] == "pit"]
+    mine_b = next(x["uid"] for x in c["players"] if x["side"] == "bat" and x["role"] != "regular" and x["status"] == "returning" and x["uid"] not in auto_b
+                  and sum(1 for y in c["players"] if y["side"] == "bat" and y["pos"] == x["pos"]) > 1)
+    mine_p = next(x["uid"] for x in c["players"] if x["side"] == "pit" and x["status"] == "returning" and x["uid"] not in auto_p)
+    cuts = [mine_b] + auto_b[1:] + [mine_p] + auto_p[1:]
+    out = d.finish_offseason(cuts)
+    team = d.team.batters + dm.staff(d.team)
+    assert not d.camp_open() and d.year == 2 and d.stage == "regular" and len(team) == c["roster"]
+    assert not {p.uid for p in team} & set(cuts) and {g[0] for g in out["cut"]} == set(cuts)
+    assert {p.uid for p in team} == {x["uid"] for x in c["players"]} - set(cuts)
+    assert {x[0] for x in out["arrived"]} == {x["uid"] for x in c["players"] if x["status"] != "returning"} - set(cuts)
+    d.advance("game", True)                     # the new season plays
+    assert d.pending is not None or d.reg_games

@@ -424,7 +424,7 @@
     const pit = `<table class="tbl roster"><tr><th>Role</th><th>Name</th><th>B/T</th><th>Yr</th><th>Risk</th><th title="Rating points gained or lost last offseason">Chg</th><th title="How much he is projected to improve before he leaves">Upside</th>${pk.map((k) => `<th>${V.RATING[k][0]}</th>`).join("")}<th class="num">W-L</th><th class="num">SV</th><th class="num">HLD</th><th class="num">IP</th><th class="num">ERA</th><th class="num">K</th><th>Last outing</th></tr>${r.pitchers.map((p) => `<tr><td>${p.role}</td><td class="nm"><a class="plink" data-pid="${p.pid}">${esc(p.name)}</a></td><td class="muted">${p.hand}</td><td class="muted">${p.year}</td>${riskCell(p)}${devCells(p)}${pk.map((k) => `<td>${p.ratings[k] == null ? '<span class="muted">–</span>' : badge(k, p.ratings[k]).replace(/<span class="k">.*?<\/span>/, "")}</td>`).join("")}<td class="num">${p.stats.w}-${p.stats.l}</td><td class="num">${p.stats.sv}</td><td class="num">${p.stats.hld}</td><td class="num">${p.stats.ip}</td><td class="num">${p.stats.era.toFixed(2)}</td><td class="num">${p.stats.k}</td><td class="muted">${rest(p)}</td></tr>`).join("")}</table>`;
     const off = D.hub.offseason && D.hub.offseason.year === D.hub.year ? D.hub.offseason : null;
     const mv = (x) => `<tr><td>${x[2]}</td><td class="nm">${esc(x[1])}</td><td class="muted">${{ regular: "regular", bench: "bench", sp_weekend: "weekend starter", sp_midweek: "midweek starter", rp: "reliever" }[x[3]] || x[3]}</td><td>${(x[4] || "P").toUpperCase()}</td>${x[5] ? `<td class="muted">${esc(x[5])}</td>` : ""}</tr>`;
-    const offPanel = off ? `<div class="panel"><div class="hdr">Year ${off.year} offseason <span class="sub">${off.left.length} left · ${off.arrived.length} arrived${off.persuaded ? ` · ${off.persuaded} persuaded to stay` : ""} · class shown as of each list (departures: last season's class)</span></div><div class="body tight"><div class="off-grid"><div><h3>Departures</h3><table class="tbl"><tr><th>Class</th><th>Name</th><th>Role</th><th>Pos</th><th>Reason</th></tr>${off.left.map(mv).join("")}</table></div><div><h3>Newcomers</h3><table class="tbl"><tr><th>Class</th><th>Name</th><th>Role</th><th>Pos</th></tr>${off.arrived.map(mv).join("")}</table></div></div></div></div>` : "";
+    const offPanel = off ? `<div class="panel"><div class="hdr">Year ${off.year} offseason <span class="sub">${off.left.length} left · ${off.arrived.length} arrived${off.persuaded ? ` · ${off.persuaded} persuaded to stay` : ""}${off.cut && off.cut.length ? ` · ${off.cut.length} cut in camp` : ""} · class shown as of each list (departures: last season's class)</span></div><div class="body tight"><div class="off-grid"><div><h3>Departures</h3><table class="tbl"><tr><th>Class</th><th>Name</th><th>Role</th><th>Pos</th><th>Reason</th></tr>${off.left.map(mv).join("")}</table></div><div><h3>Newcomers</h3><table class="tbl"><tr><th>Class</th><th>Name</th><th>Role</th><th>Pos</th></tr>${off.arrived.map(mv).join("")}</table></div></div></div></div>` : "";
     $("#dyn-main").innerHTML = `${offPanel}<div class="panel"><div class="hdr">${esc(r.team)} batters <span class="sub">B/T = bats (S for a switch hitter) / throws · Yr = class on the five-year clock (Fr, So, Jr, Sr, 5th) · Risk = risk of leaving after the season, from his class and playing time (hover for the odds and the reason) · Chg = rating points gained last offseason · Upside = projected improvement before he leaves (hover for each rating's range)</span></div><div class="body tight scroll-x">${bat}</div></div>
       <div class="panel"><div class="hdr">${esc(r.team)} pitchers <span class="sub">rest: the last outing's date and pitches (the AI's rest rule reads these)</span></div><div class="body tight scroll-x">${pit}</div></div>`;
   }
@@ -580,10 +580,32 @@
   }
 
   // ---- the end of a year: the season summary, then the offseason (Phase 8: the turnover into the next year) ----
+  const CUTS = { year: null, set: new Set() };       // the cuts picked on the Roster cuts panel (uids), until they are made
   async function renderSummary() {
     const s = await raw(`/api/dynasties/${D.id}/summary`);
     let lv = null;
-    if (s.can_advance) { try { lv = await raw(`/api/dynasties/${D.id}/leaving`); } catch (e) { lv = null; } }
+    if (s.can_advance && !s.camp) { try { lv = await raw(`/api/dynasties/${D.id}/leaving`); } catch (e) { lv = null; } }
+    let cp = null;
+    if (s.camp) { try { cp = await raw(`/api/dynasties/${D.id}/camp`); } catch (e) { cp = null; } }
+    if (cp && CUTS.year !== cp.year) { CUTS.year = cp.year; CUTS.set = new Set(); }
+    const campPanel = () => {
+      if (!cp) return "";
+      const picked = (side) => cp.players.filter((p) => p.side === side && CUTS.set.has(p.uid)).length;
+      const st = { camp: ["plain", "Camp"], new: ["warn", "New"], returning: ["success", "Returning"] };
+      const table = (side, title, keys, lineOf) => {
+        const rows = cp.players.filter((p) => p.side === side);       // the server's order: the depth chart, then the camp invitees
+        return `<h3>${title} <span class="sub">cut ${cp.need[side]} · ${picked(side)} picked</span></h3><table class="tbl camp"><tr><th>Cut</th><th></th><th>Yr</th><th>Name</th><th>${side === "bat" ? "Pos" : "Role"}</th>${side === "bat" ? "<th>Role</th>" : ""}${keys.map((k) => `<th class="num" title="${V.RATING[k][1]}">${V.RATING[k][0]}</th>`).join("")}<th>Upside</th><th>Last season</th></tr>${rows.map((p) => {
+          const on = CUTS.set.has(p.uid);
+          return `<tr class="${on ? "cutrow" : ""}"><td><button class="btn-sm ${on ? "danger" : ""}" data-cut="${p.uid}">${on ? "Cut" : "Keep"}</button></td><td><span class="pill ${st[p.status][0]}">${st[p.status][1]}</span></td><td>${p.year}</td><td class="nm">${esc(p.name)}</td><td>${side === "bat" ? p.pos : esc(p.role)}</td>${side === "bat" ? `<td class="muted">${esc(p.role)}</td>` : ""}${keys.map((k) => `<td class="num">${p.ratings[k] == null ? "–" : p.ratings[k]}</td>`).join("")}<td><span class="pill ${{ High: "success", Medium: "warn" }[p.dev && p.dev.level] || "plain"}">${p.dev ? p.dev.level : "–"}</span></td><td class="muted">${p.line ? lineOf(p.line) : "–"}</td></tr>`;
+        }).join("")}</table>`;
+      };
+      const ready = picked("bat") === cp.need.bat && picked("pit") === cp.need.pit;
+      return `<div class="panel camp"><div class="hdr">Roster cuts <span class="sub">${cp.players.length} in camp · ${cp.roster} roster spots · cut ${cp.need.bat} position players and ${cp.need.pit} pitchers</span></div><div class="body scroll-x">
+        <div class="muted">The offseason has run: returning players developed, the leavers are gone, and the newcomers and camp invitees are in. Click Keep to mark a cut. You must keep someone at every position.</div>
+        ${table("bat", "Position players", ["contact", "power", "eye", "avoid_k", "speed", "glove"], (l) => `${l.pa} PA · ${l.avg.toFixed(3).replace(/^0/, "")} · ${l.hr} HR`)}
+        ${table("pit", "Pitchers", ["stuff", "control", "movement", "stamina"], (l) => `${l.ip} IP · ${l.era.toFixed(2)} ERA`)}
+        <div class="row"><button class="go" id="cuts-go" ${ready ? "" : "disabled"}>Make cuts and start Year ${cp.year}</button><button class="btn-ghost" id="cuts-auto">Use the staff's picks</button><button class="btn-ghost" id="cuts-clear">Clear</button></div></div></div>`;
+    };
     const lvLine = (p) => (p.side === "bat" ? `${p.line.pa} PA · ${p.line.avg.toFixed(3).replace(/^0/, "")} · ${p.line.hr} HR` : `${p.line.ip} IP · ${p.line.era.toFixed(2)} ERA`);
     const lvAct = (p) => (p.status === "staying" ? `<span class="pill success">Staying</span>` : p.status === "refused" ? `<span class="pill loss">Said no</span>` : p.status === "final" ? `<span class="muted">five years are up</span>`
       : `<button class="btn-sm" data-ask="${p.pid}" ${p.can_ask ? "" : "disabled"}>Persuade</button>`);
@@ -596,16 +618,30 @@
         <div class="facts"><div><span class="k">Postseason</span><b>${esc(s.result)}</b></div><div><span class="k">RPI</span><b>${s.rpi_rank ? "#" + s.rpi_rank : "—"}</b></div>${s.conference_champion ? `<div><span class="k">Conference tournament</span><b>champions</b></div>` : ""}<div><span class="k">National champion</span><b>${esc(s.champion || "—")}</b>${s.runner_up ? ` <span class="muted">over ${esc(s.runner_up)}</span>` : ""}</div></div>
         <div class="k">Team leaders</div><div class="leaders">${line("AVG", L.avg, L.avg && L.avg.stats.avg.toFixed(3))}${line("HR", L.hr, L.hr && L.hr.stats.hr)}${line("OPS", L.ops, L.ops && L.ops.stats.ops.toFixed(3))}${line("ERA", L.era, L.era && L.era.stats.era.toFixed(2))}${line("K", L.k, L.k && L.k.stats.k)}</div></div></div>
       ${lvPanel}
+      ${campPanel()}
       <div class="panel offseason"><div class="hdr">Offseason <span class="sub">into Year ${s.next_year}</span></div><div class="body">
-        ${s.can_advance ? `<div class="muted">Advancing runs the roster turnover: every player who stays moves up a class on the five-year clock, the players listed above leave, and newcomers take their places. Returning players keep their ratings for now (development is the next build). Still to come here, in this order: ${s.offseason.map(esc).join(", ")}.</div>
-          <div class="row"><button class="go" id="next-year">Advance to Year ${s.next_year}</button><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
+        ${s.camp ? `<div class="muted">Make your cuts above to start Year ${s.next_year}.</div><div class="row"><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
+        : s.can_advance ? `<div class="muted">Running the offseason: every player who stays moves up a class on the five-year clock and develops, the players listed above leave, and newcomers and camp invitees arrive. Then you cut the roster down and the new season starts. Still to come here, in this order: ${s.offseason.map(esc).join(", ")}.</div>
+          <div class="row"><button class="go" id="next-year">Run the offseason</button><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
         : `<div class="muted">${s.done ? "This dynasty was started before class years existed, so it ends here. Start a new dynasty to play on into Year 2." : "The offseason opens when the season is over."}</div><div class="row"><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`}</div></div>
       ${s.history && s.history.length ? `<div class="panel"><div class="hdr">Program history</div><div class="body tight"><table class="tbl"><tr><th>Year</th><th class="num">Record</th><th class="num">Conf</th><th class="num">RPI</th><th>Postseason</th><th>National champion</th></tr>${s.history.map((y) => `<tr><td class="num">${y.year}</td><td class="num">${y.record[0]}-${y.record[1]}</td><td class="num">${y.conf_record[0]}-${y.conf_record[1]}</td><td class="num">${y.rpi_rank ? "#" + y.rpi_rank : "–"}</td><td>${esc(y.result)}</td><td>${esc(y.champion || "–")}</td></tr>`).join("")}</table></div></div>` : ""}`;
     const ny = $("#next-year");
     if (ny) ny.addEventListener("click", () => busy(async () => {
-      if (!(await window.cbsDialog.confirm({ title: "Offseason", text: `Advance to Year ${s.next_year}?`, detail: "Players move up a class, some leave and newcomers arrive. This season's games and stats are closed out.", ok: `Start Year ${s.next_year}` }))) return;
-      const h = await LD.simAction(ny, "Running the offseason…", { title: `Offseason: into Year ${s.next_year}`, sub: "Roster turnover for all 307 programs, then the new schedule." }, () => raw(`/api/dynasties/${D.id}/next_year`, "POST"));
-      if (h) { D.hub = h; D.cache = {}; LU.sel = null; setScreen("roster"); mirror(); }
+      if (!(await window.cbsDialog.confirm({ title: "Offseason", text: "Run the offseason?", detail: "Players move up a class and develop, the leavers go, and newcomers arrive. This season's games and stats are closed out. You make your roster cuts next.", ok: "Run the offseason" }))) return;
+      const c = await LD.simAction(ny, "Running the offseason…", { title: `Offseason: into Year ${s.next_year}`, sub: "Roster turnover, development and camp for all 307 programs." }, () => raw(`/api/dynasties/${D.id}/offseason`, "POST"));
+      if (c) { D.cache = {}; mirror(); renderSummary(); }
+    }, { quiet: true }));
+    $$("#dyn-main [data-cut]").forEach((b) => b.addEventListener("click", () => { const u = +b.dataset.cut; if (CUTS.set.has(u)) CUTS.set.delete(u); else CUTS.set.add(u); const y = window.scrollY; renderSummary().then(() => window.scrollTo(0, y)); }));
+    const ca = $("#cuts-auto"); if (ca) ca.addEventListener("click", () => { CUTS.set = new Set(cp.auto); renderSummary(); });
+    const cc = $("#cuts-clear"); if (cc) cc.addEventListener("click", () => { CUTS.set = new Set(); renderSummary(); });
+    const cg = $("#cuts-go");
+    if (cg) cg.addEventListener("click", () => busy(async () => {
+      const names = cp.players.filter((p) => CUTS.set.has(p.uid)).map((p) => p.name).join(", ");
+      if (!(await window.cbsDialog.confirm({ title: "Roster cuts", text: `Cut these ${CUTS.set.size} players?`, detail: `${names}. This cannot be undone.`, ok: `Cut and start Year ${cp.year}` }))) return;
+      let h = null;
+      try { h = await LD.simAction(cg, "Setting the roster…", { title: `Year ${cp.year}`, sub: "The depth chart and the new schedule." }, () => raw(`/api/dynasties/${D.id}/cuts`, "POST", { uids: Array.from(CUTS.set) })); }
+      catch (e) { await window.cbsDialog.confirm({ title: "Those cuts do not work", text: String(e.message || e), ok: "OK", cancel: null }); return; }
+      if (h) { D.hub = h; D.cache = {}; LU.sel = null; CUTS.set = new Set(); setScreen("roster"); mirror(); }
     }, { quiet: true }));
     $$("#dyn-main [data-ask]").forEach((b) => b.addEventListener("click", () => busy(async () => {
       const p = lv.players.find((x) => x.pid === +b.dataset.ask);

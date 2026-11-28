@@ -470,3 +470,11 @@ loop equals `engine.season.simulate_season` for the same seed.
 `config.phase8.POTENTIAL_BAND`), `upside` (mean projected gain; display levels High from 3 points, Medium from 1.5)
 and `last` (the last offseason's changes). Roster: Chg and Upside columns. Player page: the Development table.
 
+## Roster cuts (2026-11-28)
+
+"Run the offseason" on Year in review calls `POST /offseason` (`Dynasty.begin_offseason`: the turnover, development
+and camp for every program, the user's camp held open). The Roster cuts panel (`GET /camp`) lists the roster and the
+camp invitees by uid with status (Returning, New, Camp), ratings, Upside and last season's line; Keep/Cut toggles,
+"Use the staff's picks" (the AI's cuts), then `POST /cuts {uids}` (`finish_offseason`) starts the next season.
+`POST /next_year` still does the whole offseason with the AI's cuts.
+
