@@ -7,6 +7,7 @@
    league had them (the Phase 8 gate's fast form; the 40-season rows run in the reports).
 """
 import numpy as np
+import pytest
 
 from config import phase2, phase8
 from engine import roster
@@ -46,7 +47,7 @@ def test_turnover_keeps_the_container_the_classes_and_the_talent():
     for _ in range(5):
         info = roster.advance_year(cfg, lg, rng)
         years.append({g: stat(lg, g) for g in groups})
-        assert sum(info["left"].values()) == sum(info["arrived"].values()) and info["left"]["5th"] > 0
+        assert sum(info["left"].values()) + info["cut_returners"] == sum(info["arrived"].values()) and info["left"]["5th"] > 0
         assert all(p.pid == i for i, p in enumerate(lg.players))
         assert len({p.uid for p in lg.players}) == len(lg.players)
         for t in lg.teams:
@@ -155,10 +156,65 @@ def test_who_leaves_follows_class_role_and_playing_time():
     leaving = [p for p in lg.players if not plan[p.pid]["stays"]]
     keep = {p.pid for p in leaving[:40]}
     uid = {p.pid: (p.uid, p.year) for p in lg.players}
-    info = roster.apply_offseason(cfg, lg, plan, np.random.Generator(np.random.PCG64(np.random.SeedSequence(2))), kept=keep)
+    info = roster.apply_offseason(cfg, lg, plan, np.random.Generator(np.random.PCG64(np.random.SeedSequence(2))), kept=keep, hold={p.team for p in leaving[:40]})
+    for tid in sorted(lg.camps):                # the persuading coaches cut only extras here
+        roster.cut_roster(cfg, lg, tid, [n.uid for n in lg.camps[tid]], np.random.Generator(np.random.PCG64(3)))
     for pid in keep:
         u, y = uid[pid]
         assert (lg.players[pid].uid == u) == (y != "5th")                # persuaded: back, unless the clock ran out
     gone = {pid for pid in uid if lg.players[pid].uid != uid[pid][0]}
-    assert gone == {p.pid for p in leaving if p.pid not in keep or uid[p.pid][1] == "5th"}
+    want = {p.pid for p in leaving if p.pid not in keep or uid[p.pid][1] == "5th"}
+    held = {lg.players[pid].team for pid in keep}
+    assert want <= gone and {pid for pid in gone if lg.players[pid].team in held} == {pid for pid in want if lg.players[pid].team in held}      # elsewhere the AI also cut returners
     assert all(len(x) == 6 and x[5] for t in info["teams"].values() for x in t["left"])
+
+
+def test_camp_and_cuts():
+    """Every team brings in extras and cuts back to its roster size; a held team's camp waits for its coach: the
+    cut rules (the number per side, every position covered), the AI's choice, a cut regular's and a cut starter's
+    vacancy filled, the survivors seated in the freed slots."""
+    from engine.league import FIELD_POSITIONS
+    cfg = phase2.load()
+    lg = _league(cfg, 41)
+    size = {t.tid: (len(t.batters), len(t.weekend_sp), len(t.midweek_sp), len(t.relievers)) for t in lg.teams}
+    info = roster.advance_year(cfg, lg, np.random.Generator(np.random.PCG64(np.random.SeedSequence(42))))
+    n_extra = sum(phase8.CAMP_EXTRA.values())
+    assert info["cut"] == n_extra * len(lg.teams) and not lg.camps
+    for t in lg.teams:
+        assert (len(t.batters), len(t.weekend_sp), len(t.midweek_sp), len(t.relievers)) == size[t.tid]
+        assert sorted(p.pos for p in t.batters if p.group == "regular") == sorted(FIELD_POSITIONS + ("dh",))
+    assert all(lg.players[p.pid] is p for t in lg.teams for p in t.batters + t.weekend_sp + t.midweek_sp + t.relievers)
+    assert len({p.uid for p in lg.players}) == len(lg.players)
+    # a held team
+    tid = 7
+    plan = roster.plan_offseason(lg, np.random.Generator(np.random.PCG64(1)))
+    roster.apply_offseason(cfg, lg, plan, np.random.Generator(np.random.PCG64(np.random.SeedSequence(43))), hold={tid})
+    t = lg.teams[tid]
+    assert set(lg.camps) == {tid} and len(lg.camps[tid]) == n_extra and len(roster.camp(lg, tid)) == sum(size[tid]) + n_extra
+    auto = roster.auto_cuts(cfg, lg, tid)
+    assert roster.check_cuts(lg, tid, auto) is None and len(auto) == n_extra
+    assert "position players" in roster.check_cuts(lg, tid, auto[:-1] if lg.camps[tid][0].side == "pit" else auto[1:]) or "pitchers" in roster.check_cuts(lg, tid, auto[:-1])
+    ss = [p for p in t.batters + lg.camps[tid] if p.side == "bat" and p.pos == "ss"]
+    others = [p.uid for p in t.batters if p.pos != "ss" and p.group == "bench"]
+    if len(ss) <= phase8.CAMP_EXTRA["bat"]:
+        bad = [p.uid for p in ss] + others[:phase8.CAMP_EXTRA["bat"] - len(ss)] + [u for u in auto if next(q for q in roster.camp(lg, tid) if q.uid == u).side == "pit"]
+        assert "SS" in roster.check_cuts(lg, tid, bad)
+    # cut a regular with a backup at his position, the ace, and fill the rest from the AI's list
+    by = {p.uid: p for p in roster.camp(lg, tid)}
+    reg = next(p for p in t.batters if p.group == "regular" and p.pos != "dh" and any(q.pos == p.pos and q.uid != p.uid for q in t.batters + lg.camps[tid] if q.side == "bat"))
+    ace = t.weekend_sp[0]
+    cuts = [reg.uid] + [u for u in auto if by[u].side == "bat"][:phase8.CAMP_EXTRA["bat"] - 1] + [ace.uid] + [u for u in auto if by[u].side == "pit"][:phase8.CAMP_EXTRA["pit"] - 1]
+    assert roster.check_cuts(lg, tid, cuts) is None
+    stam = {p.uid: p.ratings["stamina"] for p in by.values() if p.side == "pit"}
+    gone = roster.cut_roster(cfg, lg, tid, cuts, np.random.Generator(np.random.PCG64(5)))
+    assert {g[0] for g in gone} == set(cuts) and tid not in lg.camps
+    assert (len(t.batters), len(t.weekend_sp), len(t.midweek_sp), len(t.relievers)) == size[tid]
+    assert sorted(p.pos for p in t.batters if p.group == "regular") == sorted(FIELD_POSITIONS + ("dh",))
+    everyone = t.batters + t.weekend_sp + t.midweek_sp + t.relievers
+    assert not {p.uid for p in everyone} & set(cuts) and all(lg.players[p.pid] is p and p.team == tid for p in everyone)
+    assert all(p.group == "sp_weekend" for p in t.weekend_sp) and all(p.group == "rp" for p in t.relievers)
+    from engine.ratings import RatingScale
+    sc = RatingScale()
+    assert all(p.ratings["stamina"] == stam[p.uid] and abs(p.log_theta - sc.log_theta(p.group, p.ratings["stamina"])) < 1e-9 for p in t.weekend_sp + t.midweek_sp + t.relievers)
+    with pytest.raises(ValueError):
+        roster.cut_roster(cfg, lg, tid, cuts, np.random.Generator(np.random.PCG64(5)))
