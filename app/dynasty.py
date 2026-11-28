@@ -211,15 +211,21 @@ class Dynasty:
         self._build_engine()
 
     # ---- the next year (Phase 8: class years and turnover, engine/roster.py) ---------------------------------
-    def new_year(self) -> dict:
-        """After Omaha: the offseason and the next season. Every player returns with his class's rate and moves up a
-        class on the five-year clock, the others leave and newcomers take their roster slots (engine.roster
-        advance_year; returning players develop: engine.roster). The finished year goes to
-        `history`; the new year has its own seeds, schedule, engine and Decider, and empty stats. Returns the user's
-        team's departures and arrivals."""
+    def camp_open(self) -> bool:
+        """The offseason has run and the user's cuts are still to make (engine.roster camps)."""
+        return self.tid in getattr(self.league, "camps", {})
+
+    def begin_offseason(self) -> dict:
+        """After Omaha: the offseason up to the user's cuts. Every player returns with the rate of his class, role and
+        playing time and moves up a class on the five-year clock, returners develop, the others leave and newcomers
+        take their roster slots; every program brings extra players to camp and the AI programs cut back at once
+        (engine.roster apply_offseason). The user's camp stays open for `finish_offseason`. The finished year goes to
+        `history`. Returns the user's team's departures and arrivals."""
         from engine import roster
         if self.stage != "done":
             raise ValueError("the season is not over")
+        if self.camp_open():
+            raise ValueError("the offseason has run: make your cuts")
         if any(getattr(t, "tb", None) is None for t in self.league.teams) or not all(getattr(p, "year", "") for p in self.league.players):
             raise ValueError("this dynasty was started before class years existed: start a new dynasty to play Year 2")
         done = summary_json(self)
@@ -228,12 +234,38 @@ class Dynasty:
         self.history = hist
         nxt = self.year + 1
         plan, kept = self.off_plan(), {pid for pid, ok in self.persuade.items() if ok}
-        uid_before = {p.pid: p.uid for p in self.team.batters}
-        _, s_apply, self._s_sched, self._s_games, self._s_cancel, self._s_post, self._s_len = self._off_seeds(nxt)
-        info = roster.apply_offseason(self.cfg, self.league, plan, np.random.Generator(np.random.PCG64(s_apply)), kept=kept)
+        self._uid_before = {p.pid: p.uid for p in self.team.batters}
+        s_apply = self._off_seeds(nxt)[1]
+        info = roster.apply_offseason(self.cfg, self.league, plan, np.random.Generator(np.random.PCG64(s_apply)), kept=kept, hold={self.tid})
         self.persuade, self._plan, self._risk = {}, None, None
-        self.year = nxt
         self.offseason = dict(info["teams"][self.tid], year=nxt, left_by_class=info["left"], arrived_by_class=info["arrived"], returned=info["returned"], persuaded=len(kept))
+        if not self.camp_open():                 # camp off (config.phase8): nothing to cut
+            self._next_season()
+        return self.offseason
+
+    def finish_offseason(self, cut_uids=None) -> dict:
+        """The user's cuts (the AI's choice when None), then the next season: its own seeds, schedule, engine and
+        Decider, and empty stats."""
+        from engine import roster
+        if not self.camp_open():
+            raise ValueError("there is no camp to cut")
+        nxt = self.year + 1
+        cuts = roster.auto_cuts(self.cfg, self.league, self.tid) if cut_uids is None else [int(u) for u in cut_uids]
+        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(entropy=self.seed, spawn_key=(8, nxt, 7))))
+        first = min(n.uid for n in self.league.camps[self.tid])
+        gone = roster.cut_roster(self.cfg, self.league, self.tid, cuts, rng)          # raises ValueError on illegal cuts
+        t = self.team
+        self.offseason["cut"] = gone
+        self.offseason["arrived"] = [x for x in self.offseason["arrived"] if x[0] not in {g[0] for g in gone}] + \
+            [(n.uid, n.name, n.year, n.group, n.pos) for n in t.batters + staff(t) if n.uid >= first]
+        self._next_season()
+        return self.offseason
+
+    def _next_season(self) -> None:
+        nxt = self.year + 1
+        _, _, self._s_sched, self._s_games, self._s_cancel, self._s_post, self._s_len = self._off_seeds(nxt)
+        self.year = nxt
+        uid_before = getattr(self, "_uid_before", {})
         # the preferred lineup stands only if all nine are back (a newcomer takes a leaver's roster slot)
         if self.pref_lineup and any(self._player(pid).uid != uid_before.get(pid) for pid in self.pref_lineup):
             self.pref_lineup = None
@@ -244,6 +276,13 @@ class Dynasty:
         self.mgr = None
         self._players = None
         self._start_season()
+
+    def new_year(self) -> dict:
+        """The whole offseason at once, the AI making the user's cuts (tests, and a user who skips camp)."""
+        if not self.camp_open():
+            self.begin_offseason()
+        if self.camp_open():
+            self.finish_offseason(None)
         return self.offseason
 
     # ---- who stays and who leaves (Phase 8: engine/roster.py plan_offseason; plans/phase8_retention_2026-11-26.md) ----
@@ -298,6 +337,8 @@ class Dynasty:
         from engine import roster
         if self.stage != "done":
             raise ValueError("the season is not over")
+        if self.camp_open():
+            raise ValueError("the offseason has run: make your cuts")
         if getattr(self, "_plan", None) is None or self._plan[0] != self.year:
             s_plan = self._off_seeds(self.year + 1)[0]
             self._plan = (self.year, roster.plan_offseason(self.league, np.random.Generator(np.random.PCG64(s_plan)), self.usage()))
@@ -1353,6 +1394,27 @@ def _risk_json(d: Dynasty, p, risk: dict) -> dict:
             "playing_time": {"unknown": "under 50 PA/BF", "t1": "light", "t2": "regular", "t3": "heavy"}[bucket]}
 
 
+def camp_json(d: Dynasty) -> dict:
+    """The cuts stage: everyone in the user's camp (the roster after the offseason and the extras), how many to cut
+    on each side, and the AI's suggestion. Keyed by uid: an extra has no roster slot yet."""
+    from engine import roster
+    if not d.camp_open():
+        raise ValueError("there is no camp to cut")
+    extras = {n.uid for n in d.league.camps[d.tid]}
+    arrived = {x[0] for x in d.offseason["arrived"]}
+    rows = []
+    for p in roster.camp(d.league, d.tid):
+        back = p.uid not in extras and p.uid not in arrived
+        line = None
+        if back and d.bstats is not None:              # last season's line: a newcomer's roster slot holds the leaver's stats
+            line = _bat_stats(d.bstats[p.pid]) if p.side == "bat" else _pit_stats(d.pstats[p.pid])
+        rows.append(dict(player_json(p), uid=int(p.uid), year=_year(p), hand=_hand(p), dev=_dev_json(p), line=line,
+                         status="camp" if p.uid in extras else "returning" if back else "new"))
+    need = {side: sum(1 for n in d.league.camps[d.tid] if n.side == side) for side in ("bat", "pit")}
+    return {"year": d.year + 1, "players": rows, "need": need, "roster": len(rows) - sum(need.values()),
+            "auto": [int(u) for u in roster.auto_cuts(d.cfg, d.league, d.tid)]}
+
+
 def leaving_json(d: Dynasty) -> dict:
     """The Players Leaving stage (after Omaha, before the next year): the user's players who intend to leave, why,
     each one's chance to be persuaded, and the attempts left."""
@@ -1624,7 +1686,7 @@ def summary_json(d: Dynasty) -> dict:
             "champion": d.tname(nc["champion"]) if nc else None, "runner_up": d.tname(nc["runner_up"]) if nc else None,
             "done": d.stage == "done",
             # Phase 8: Year 2 is playable once every player carries a class year (a dynasty started before does not)
-            "next_year": d.year + 1, "can_advance": d.stage == "done" and all(getattr(t, "tb", None) is not None for t in d.league.teams) and all(getattr(p, "year", "") for p in d.league.players),
+            "camp": d.camp_open(), "next_year": d.year + 1, "can_advance": d.stage == "done" and all(getattr(t, "tb", None) is not None for t in d.league.teams) and all(getattr(p, "year", "") for p in d.league.players),
             "history": getattr(d, "history", []),
             "offseason": ["Transfer portal", "MLB draft", "Recruiting", "Roster cuts"]}
 

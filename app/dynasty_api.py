@@ -20,7 +20,10 @@
     GET  /api/dynasties/{id}/summary       the end-of-year summary and the offseason placeholder
     GET  /api/dynasties/{id}/leaving       the Players Leaving stage: who intends to leave, why, the persuasion attempts
     POST /api/dynasties/{id}/persuade      one attempt to keep a leaving player (one per player) -> the list
-    POST /api/dynasties/{id}/next_year     the offseason's turnover (class years, departures, newcomers) and the next season -> hub
+    POST /api/dynasties/{id}/offseason     run the offseason up to the user's cuts -> the camp
+    GET  /api/dynasties/{id}/camp          the cuts stage: the roster, the extras, how many to cut, the AI's suggestion
+    POST /api/dynasties/{id}/cuts          {uids} the user's cuts (null: the AI's), then the next season -> hub
+    POST /api/dynasties/{id}/next_year     the whole offseason at once with the AI's cuts: the turnover (class years, departures, newcomers) and the next season -> hub
     GET  /api/dynasties/{id}/save          {save} (signed, compressed; the browser mirrors it)
     POST /api/dynasties/load               {save} -> {id, hub}
     DELETE /api/dynasties/{id}             forget the dynasty and delete its server save
@@ -577,6 +580,48 @@ def persuade(did: str, body: PersuadeIn):
             return dict(dyn_mod.leaving_json(d), stayed=ok, pid=body.pid)
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+class CutsIn(BaseModel):
+    uids: list[int] | None = None        # None: the AI's cuts
+
+
+@router.post("/api/dynasties/{did}/offseason")
+def offseason(did: str):
+    """After Omaha: run the offseason up to the user's cuts (Dynasty.begin_offseason). Returns the camp."""
+    d = _get(did)
+    if _running(did):
+        raise HTTPException(409, "a sim is running")
+    try:
+        with _store.lock:
+            d.begin_offseason()
+            _autosave(did, d)
+            return dyn_mod.camp_json(d) if d.camp_open() else {"players": [], "need": {"bat": 0, "pit": 0}, "done": True}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/api/dynasties/{did}/camp")
+def camp(did: str):
+    try:
+        return _read(lambda: dyn_mod.camp_json(_get(did)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/api/dynasties/{did}/cuts")
+def cuts(did: str, body: CutsIn):
+    """The user's cuts, then the next season (Dynasty.finish_offseason). Returns the hub."""
+    d = _get(did)
+    if _running(did):
+        raise HTTPException(409, "a sim is running")
+    try:
+        with _store.lock:
+            d.finish_offseason(body.uids)
+            _autosave(did, d)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _hub(did, d)
 
 
 @router.post("/api/dynasties/{did}/next_year")

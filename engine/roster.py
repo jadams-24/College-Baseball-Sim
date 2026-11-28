@@ -199,7 +199,7 @@ def _rel(league, p) -> np.ndarray:
     return np.asarray(p.z, float) - (t.tb if p.side == "bat" else t.tp)
 
 
-def _steady(scale, league, donor, newcomers, tools) -> None:
+def _steady(scale, league, donor, newcomers, tools, also=()) -> None:
     """Hold the league's talent where it was calibrated: returners gained (and the ones who left were not a random
     draw), so the newcomers of each role group arrive lower by the shift that brings the group's mean talent,
     relative to its teams, back to a fresh league's (the donor's). Classes then differ (freshmen below, seniors
@@ -211,16 +211,16 @@ def _steady(scale, league, donor, newcomers, tools) -> None:
         target = np.mean([_rel(donor, p) for p in donor.players if p.group == g], axis=0)
         now = [_rel(league, p) for p in league.players if p.group == g]
         shift = (target - np.mean(now, axis=0)) * len(now) / len(new)
-        for n in new:
+        for n in new + [e for e in also if e.group == g]:                # a held camp's extras arrive on the same level
             n.z = np.asarray(n.z, float) + shift
         for k in sorted(phase8.DEV_TOOLS):                       # the tools the same way, in rating points
             have = [n for n in new if k in n.ratings]
             if have:
                 target_k = np.mean([p.ratings[k] for p in donor.players if p.group == g and k in p.ratings])
                 now_k = [p.ratings[k] for p in league.players if p.group == g and k in p.ratings]
-                for n in have:
+                for n in have + [e for e in also if e.group == g and k in e.ratings]:
                     tools.add(n, k, (target_k - np.mean(now_k)) * len(now_k) / len(have))
-    for n in newcomers:
+    for n in list(newcomers) + list(also):
         _set_z(scale, n, n.z)
 
 
@@ -273,10 +273,12 @@ def advance_year(cfg, league, rng, usage=None) -> dict:
     return apply_offseason(cfg, league, plan, np.random.Generator(np.random.PCG64(s_apply)))
 
 
-def apply_offseason(cfg, league, plan: dict, rng, kept=()) -> dict:
+def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=()) -> dict:
     """Apply a plan in place: returns move up a class, leavers (less the pids in `kept`, persuaded to stay) are
     replaced by newcomers. `rng` gives the donor league's seed and the newcomers' draws. Returns the counts by
-    class and each team's leavers (uid, name, class, group, pos, reason) and newcomers (uid, name, class, group, pos)."""
+    class and each team's leavers (uid, name, class, group, pos, reason) and newcomers (uid, name, class, group, pos).
+    Camp (config.phase8.CAMP_EXTRA): every team also brings in extra players; each team cuts back to its roster size
+    at once (the AI's cuts), except the teams in `hold`, whose extras wait in league.camps[tid] for cut_roster."""
     from engine.league import build_league
     shares = phase8.roster()["shares"]
     kept = set(kept)
@@ -285,6 +287,7 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=()) -> dict:
     seeds = rng.bit_generator.seed_seq.spawn(2)
     donor = build_league(cfg, np.random.Generator(np.random.PCG64(seeds[0])))
     turn = np.random.Generator(np.random.PCG64(seeds[1]))
+    donor2 = build_league(cfg, np.random.Generator(np.random.PCG64(seeds[0].spawn(1)[0]))) if phase8.on("camp") else None
     scale = RatingScale()
     out = {"left": {c: 0 for c in CLASSES}, "arrived": {c: 0 for c in CLASSES}, "returned": 0, "teams": {}}
     going = {p.pid for p in league.players if p.year == CLASSES[-1] or not (plan[p.pid]["stays"] or p.pid in kept)}
@@ -319,7 +322,7 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=()) -> dict:
         short = {c: max(shares[tier][c] * len(ys) - back.count(c), 0.0) for c in CLASSES}
         tot = sum(short.values())
         mix[tier] = {c: short[c] / tot for c in CLASSES} if tot > 0 else dict(shares[tier])
-    newcomers = []
+    newcomers, camps, first_uid = [], {}, league.next_uid
     for t, dt in zip(league.teams, donor.teams):
         roster = t.batters + t.weekend_sp + t.midweek_sp + t.relievers
         leavers = [p for p in sorted(roster, key=lambda p: p.pid) if p.pid in going]
@@ -341,13 +344,7 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=()) -> dict:
             n = _newcomer(scale, d, dt, p, t, _pick(turn, mix[t.tier]), league.next_uid)
             league.next_uid += 1
             n.last_dev = None
-            if dev_on and n.year != CLASSES[0]:                          # a transfer arrives with his earlier seasons' gains
-                k = CLASSES.index(n.year)
-                own = n.dev if getattr(n, "dev", None) is not None else 0.0
-                n.z = np.asarray(n.z, float) + sum(cmean[n.side][c] + own for c in CLASSES[:k])
-                own_t = getattr(n, "dev_tools", None) or {}
-                for tk in sorted(phase8.DEV_TOOLS):
-                    tools.add(n, tk, sum(phase8.DEV_TOOLS[tk][c] + own_t.get(tk, 0.0) for c in CLASSES[:k]))
+            _arrive(n, dev_on, cmean, tools)
             newcomers.append(n)
             new[p.pid] = n
             league.players[p.pid] = n
@@ -356,11 +353,151 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=()) -> dict:
         for name in ("weekend_sp", "midweek_sp", "relievers"):
             setattr(t, name, [new.get(p.pid, p) for p in getattr(t, name)])
         out["teams"][t.tid] = {"left": [(p.uid, p.name, p.year, p.group, p.pos, plan[p.pid]["reason"] or phase8.reason(p.year, plan[p.pid]["bucket"])) for p in leavers],
-                               "arrived": [(n.uid, n.name, n.year, n.group, n.pos) for n in new.values()]}
-    if dev_on:
-        _steady(scale, league, donor, newcomers, tools)
+                               "arrived": [(n.uid, n.name, n.year, n.group, n.pos) for n in new.values()], "cut": []}
+        # camp: extra bench batters and relievers from the donor team's players not used above
+        d2 = donor2.teams[t.tid] if donor2 else dt                                         # the extras' own donor league: never short, no name used twice
+        free = {"bat": sorted((q for q in d2.batters if q.group == "bench"), key=lambda q: q.pid), "pit": sorted(d2.relievers, key=lambda q: q.pid)}
+        extras = []
+        for side in ("bat", "pit"):
+            pool = list(free[side])
+            for _ in range(min(phase8.CAMP_EXTRA[side], len(pool)) if phase8.on("camp") else 0):
+                d = pool.pop(int(turn.integers(len(pool))))
+                n = _newcomer(scale, d, d2, d, t, _pick(turn, mix[t.tier]), league.next_uid)
+                league.next_uid += 1
+                n.pid, n.last_dev = -1, None
+                _arrive(n, dev_on, cmean, tools)
+                extras.append(n)
+        camps[t.tid] = extras
+    held = [n for tid in sorted(hold) for n in camps.get(tid, [])]
+    for t in league.teams:                                              # the AI's cuts, before the league is levelled
+        if t.tid not in hold and camps[t.tid]:
+            out["teams"][t.tid]["cut"] = _cut(cfg, league, t, camps.pop(t.tid), None, scale)
+    fresh = [p for p in league.players if p.uid >= first_uid]
+    out["arrived"] = {c: sum(1 for p in fresh if p.year == c) for c in CLASSES}
+    out["cut"] = sum(len(v["cut"]) for v in out["teams"].values())
+    out["cut_returners"] = sum(1 for v in out["teams"].values() for c in v["cut"] if c[0] < first_uid)      # cut players who were on the roster last season
     for t in league.teams:
+        out["teams"][t.tid]["arrived"] = [(n.uid, n.name, n.year, n.group, n.pos) for n in t.batters + t.weekend_sp + t.midweek_sp + t.relievers if n.uid >= first_uid]
+    if dev_on:
+        _steady(scale, league, donor, fresh, tools, also=held)
+    league.camps = {tid: camps[tid] for tid in sorted(hold) if camps.get(tid)}
+    for t in league.teams:
+        if t.tid in league.camps:
+            continue                                                    # ranked when its coach has made his cuts (cut_roster)
         if dev_on:
             _promote(cfg, t)
         _rank_team(cfg, t, turn)
     return out
+
+
+def _arrive(n, dev_on: bool, cmean: dict, tools) -> None:
+    """A transfer arrives with his earlier seasons' gains."""
+    if dev_on and n.year != CLASSES[0]:
+        k = CLASSES.index(n.year)
+        own = n.dev if getattr(n, "dev", None) is not None else 0.0
+        n.z = np.asarray(n.z, float) + sum(cmean[n.side][c] + own for c in CLASSES[:k])
+        own_t = getattr(n, "dev_tools", None) or {}
+        for tk in sorted(phase8.DEV_TOOLS):
+            tools.add(n, tk, sum(phase8.DEV_TOOLS[tk][c] + own_t.get(tk, 0.0) for c in CLASSES[:k]))
+
+
+_PIT_QUALITY = lambda p: p.z[0] - p.z[1] - p.z[3]                       # engine.league's staff rank: K - BB - HR
+
+
+def camp(league, tid: int) -> list:
+    """Everyone in a held team's camp: its roster and its extras."""
+    t = league.teams[tid]
+    return t.batters + t.weekend_sp + t.midweek_sp + t.relievers + list(getattr(league, "camps", {}).get(tid, []))
+
+
+def check_cuts(league, tid: int, cut_uids) -> str | None:
+    """None when the cuts leave a legal roster, else what is wrong: the number to cut on each side is the number
+    of extras on it, and every fielding position keeps a player."""
+    from engine.league import FIELD_POSITIONS
+    extras = getattr(league, "camps", {}).get(tid)
+    if extras is None:
+        return "this team has no camp to cut"
+    everyone = camp(league, tid)
+    by_uid = {p.uid: p for p in everyone}
+    cut = set(cut_uids)
+    if not cut <= set(by_uid) or len(cut) != len(list(cut_uids)):
+        return "a cut is not in this camp"
+    for side, word in (("bat", "position players"), ("pit", "pitchers")):
+        need = sum(1 for n in extras if n.side == side)
+        got = sum(1 for u in cut if by_uid[u].side == side)
+        if got != need:
+            return f"cut {need} {word} (you picked {got})"
+    left = [p for p in everyone if p.side == "bat" and p.uid not in cut]
+    for pos in FIELD_POSITIONS:
+        if not any(p.pos == pos for p in left):
+            return f"no one left to play {pos.upper()}"
+    return None
+
+
+def auto_cuts(cfg, league, tid: int) -> list:
+    """The AI's cuts: the lowest current value among bench batters, relievers and the extras (config.phase8)."""
+    t = league.teams[tid]
+    extras = getattr(league, "camps", {}).get(tid, [])
+    return _auto(cfg, t, extras)
+
+
+def _auto(cfg, t, extras) -> list:
+    out = []
+    for side, pool, value in (("bat", [p for p in t.batters if p.group == "bench"], lambda p: _bat_value(cfg, p)),
+                              ("pit", list(t.relievers), _PIT_QUALITY)):
+        new = [n for n in extras if n.side == side]
+        ranked = sorted(pool + new, key=lambda p: (value(p), p.uid))
+        out += [p.uid for p in ranked[:len(new)]]
+    return out
+
+
+def cut_roster(cfg, league, tid: int, cut_uids, rng) -> list:
+    """A held team's cuts: the players in cut_uids leave, the surviving extras take their roster slots, and the
+    depth chart is set again. Returns the cut players as (uid, name, class, group, pos)."""
+    bad = check_cuts(league, tid, cut_uids)
+    if bad:
+        raise ValueError(bad)
+    t = league.teams[tid]
+    gone = _cut(cfg, league, t, league.camps.pop(tid), list(cut_uids), RatingScale())
+    if phase8.on("development"):
+        _promote(cfg, t)
+    _rank_team(cfg, t, rng)
+    return gone
+
+
+def _cut(cfg, league, t, extras, cut_uids, scale) -> list:
+    """Remove the cut players (the AI's choice when cut_uids is None), seat the surviving extras in the freed
+    slots as bench batters and relievers, and fill a regular's or a starter's vacancy from below."""
+    from engine.league import FIELD_POSITIONS
+    cut = set(_auto(cfg, t, extras) if cut_uids is None else cut_uids)
+    roster = t.batters + t.weekend_sp + t.midweek_sp + t.relievers
+    size = {name: len(getattr(t, name)) for name in ("weekend_sp", "midweek_sp", "relievers")}
+    gone = [p for p in roster + extras if p.uid in cut]
+    for side in ("bat", "pit"):
+        slots = sorted(p.pid for p in roster if p.side == side and p.uid in cut)
+        stay = sorted((n for n in extras if n.side == side and n.uid not in cut), key=lambda n: n.uid)
+        for pid, n in zip(slots, stay):
+            n.pid, n.group = pid, ("bench" if side == "bat" else "rp")
+            league.players[pid] = n
+    t.batters = [p for p in t.batters if p.uid not in cut] + [n for n in extras if n.side == "bat" and n.uid not in cut]
+    t.relievers = [p for p in t.relievers if p.uid not in cut] + [n for n in extras if n.side == "pit" and n.uid not in cut]
+    t.weekend_sp = [p for p in t.weekend_sp if p.uid not in cut]
+    t.midweek_sp = [p for p in t.midweek_sp if p.uid not in cut]
+    # a cut regular: the best hitter left at his position takes the job; a cut DH: the best hitter left on the bench
+    for pos in FIELD_POSITIONS:
+        if not any(p.group == "regular" and p.pos == pos for p in t.batters):
+            max((p for p in t.batters if p.group == "bench" and p.pos == pos), key=lambda p: _bat_value(cfg, p)).group = "regular"
+    if sum(1 for p in t.batters if p.group == "regular") < N_REGULARS:
+        dh = max((p for p in t.batters if p.group == "bench"), key=lambda p: _bat_value(cfg, p))
+        dh.group, dh.pos = "regular", "dh"
+    # a cut starter: the best arm of the group below moves up and keeps his Stamina rating in the new role
+    def move(p, group, to):
+        p.group = group
+        p.log_theta = scale.log_theta(group, p.ratings["stamina"])
+        to.append(p)
+    while len(t.weekend_sp) < size["weekend_sp"]:
+        src = t.midweek_sp or t.relievers
+        move(src.pop(src.index(max(src, key=_PIT_QUALITY))), "sp_weekend", t.weekend_sp)
+    while len(t.midweek_sp) < size["midweek_sp"]:
+        move(t.relievers.pop(t.relievers.index(max(t.relievers, key=_PIT_QUALITY))), "sp_midweek", t.midweek_sp)
+    return [(p.uid, p.name, p.year, p.group, p.pos) for p in gone]

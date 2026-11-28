@@ -696,3 +696,11 @@ button.danger:hover:not(:disabled) { background: linear-gradient(180deg, #E0404E
 .tbl.dev { width: 100%; table-layout: fixed; }
 .tbl.dev th, .tbl.dev td { padding-left: 8px; padding-right: 8px; white-space: nowrap; }
 .tbl.dev th:first-child { width: 34%; }
+
+/* roster cuts (Phase 8 camp) */
+.panel.camp h3 { margin: 14px 0 6px; }
+.panel.camp h3 .sub { font-weight: 400; opacity: .8; margin-left: 8px; }
+.tbl.camp td { white-space: nowrap; }
+.tbl.camp tr.cutrow td { opacity: .55; text-decoration: line-through; }
+.tbl.camp tr.cutrow td:first-child, .tbl.camp tr.cutrow td:nth-child(2) { opacity: 1; text-decoration: none; }
+.btn-sm.danger { background: var(--bad); color: #fff; border-color: transparent; }
