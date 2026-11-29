@@ -6,7 +6,8 @@ from __future__ import annotations
 
 FEATURES = {"classes": True,
             "development": True,
-            "camp": True}              # every player carries a class year on the five-year clock (engine.roster)
+            "camp": True,
+            "draft": True}              # every player carries a class year on the five-year clock (engine.roster)
 
 
 def on(feature: str) -> bool:
@@ -100,10 +101,14 @@ def role_bucket(group: str, order: int) -> str:
 # The label shown for why a player is leaving. Display only: the departure itself is the stay rate above. The draft
 # and the portal get their own mechanisms in the next steps (plans/phase8_retention_2026-11-26.md).
 # GUESS: a most-used junior leaving is a draft departure; a little-used underclassman leaves for playing time.
-def reason(year: str, bucket: str) -> str:
+ONE_HALF = 0.5              # the midpoint of a rank, for a percentile
+
+
+def reason(year: str, bucket: str, drafted=None) -> str:
+    """`drafted` False: the draft has run and did not take him, so he is not a draft departure."""
     if year == "5th":
         return "Eligibility"
-    if year == "Jr" and bucket == "t3":
+    if year == "Jr" and bucket == "t3" and drafted is None:
         return "MLB Draft"
     if year == "Sr":
         return "Graduation"
@@ -169,3 +174,42 @@ def development() -> dict:
 CAMP_EXTRA = {"bat": 3, "pit": 3}
 # AI programs cut the lowest current value among bench batters, relievers and the camp extras (never a regular or a
 # starter), value as engine.league ranks them.  GUESS: they ignore potential.
+
+
+# ---- the MLB draft (engine.roster run_draft) --------------------------------------------------------------------
+# benchmarks_phase8_11.json mlb_draft_2021_2026 (MLB's feed, tools/fetch_mlb_draft.py). Each June the D1 picks are
+# taken class by class: the number of each class is the feed's mean (2021-2026, fifth-years and graduates together),
+# and within a class the picks are the best players by pro value with scouting noise. The tier split, the picks per
+# program and the programs with a pick are then outcomes to check, not inputs.
+DRAFT_CLASS = {"So": "SO", "Jr": "JR", "Sr": "SR", "5th": ("5S", "GR")}
+DRAFT_BANDS = (("R1+", (1, 1)), ("R2-5", (2, 5)), ("R6-10", (6, 10)), ("R11-20", (11, 20)))
+# Pro value: the hitting value engine.league ranks lineups by (batters) or K - BB - HR talent (pitchers), each as a
+# percentile within its side so the two sides are drafted in proportion to their numbers.  GUESS: no positional or
+# tools premium, and equal standing of hitters and pitchers (the feed's position field is not in the repository).
+DRAFT_NOISE_SD = 0.35       # GUESS: scouting noise on the pro value, in SDs of the value's normal score
+# Signing (the sign-or-return decision). College seniors and fifth-years have no leverage and sign. Unsigned picks
+# are 39 to 53 a year in the feed's proxy, most of them high-school picks in rounds 11-20 (137 of 295 there, 5 of 511
+# in rounds 1-10); what is left for college players is on the order of 15 to 25 a year, nearly all underclassmen
+# taken late.  GUESS (grade D): the split below reproduces that order of magnitude.
+DRAFT_SIGN = {"Sr": {"R1+": 1.0, "R2-5": 1.0, "R6-10": 1.0, "R11-20": 1.0},
+              "5th": {"R1+": 1.0, "R2-5": 1.0, "R6-10": 1.0, "R11-20": 1.0},
+              "Jr": {"R1+": 1.0, "R2-5": 0.99, "R6-10": 0.98, "R11-20": 0.85},
+              "So": {"R1+": 1.0, "R2-5": 0.97, "R6-10": 0.95, "R11-20": 0.70}}
+_DRAFT = None
+
+
+def draft() -> dict:
+    """by_class[class] = D1 picks a year of that class; bands = [(band, (first round, last round), share of the D1
+    picks)] from the pooled 2021-2025 picks by band."""
+    global _DRAFT
+    if _DRAFT is None:
+        import json
+        d = json.loads(YARDSTICK.read_text())["mlb_draft_2021_2026"]
+        by = d["college_drafted"]["d1_by_class"]
+        years = [y for y in by if y.isdigit()]
+        tags = lambda c: DRAFT_CLASS[c] if isinstance(DRAFT_CLASS[c], tuple) else (DRAFT_CLASS[c],)
+        by_class = {c: sum(by[y][t] for y in years for t in tags(c)) / len(years) for c in DRAFT_CLASS}
+        pooled = d["pooled_2021_2025_by_band"]
+        tot = sum(pooled[b]["d1"] for b, _ in DRAFT_BANDS)
+        _DRAFT = {"by_class": by_class, "bands": [(b, r, pooled[b]["d1"] / tot) for b, r in DRAFT_BANDS]}
+    return _DRAFT

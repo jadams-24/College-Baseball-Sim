@@ -38,6 +38,7 @@ from config import phase8
 from config.phase2 import N_REGULARS, RATES
 from engine.matchup import matchup_probs
 from config.phase4 import DISPLAY_MAX, DISPLAY_MIN, POINTS_PER_SD
+from config.phase8 import ONE_HALF
 from engine.ratings import RatingScale
 
 CLASSES = phase8.CLASSES
@@ -254,22 +255,74 @@ def stay_rate(p, bucket: str) -> float:
     return phase8.retention()["stay"]["batter" if p.side == "bat" else "pitcher"][p.year][bucket]
 
 
-def plan_offseason(league, rng, usage=None) -> dict:
-    """Who leaves, before anything moves: pid -> {"p": stay rate, "bucket", "stays", "reason" (leavers)}. One
-    draw per player in pid order."""
+def run_draft(cfg, league, rng) -> dict:
+    """The MLB draft's D1 picks (config.phase8.draft): pid -> {"pick" (rank among the D1 picks, 1 the first),
+    "band", "round", "signed"}. Class by class, the feed's number of picks goes to the best players by pro value
+    (a percentile within hitters or within pitchers) plus scouting noise; the picks are then ordered by that score
+    into the round bands, and each pick signs with config.phase8.DRAFT_SIGN."""
+    from statistics import NormalDist
+    d = phase8.draft()
+    nd = NormalDist()
+    score = {}
+    for side, value in (("bat", lambda p: _bat_value(cfg, p)), ("pit", _PIT_QUALITY)):
+        pool = sorted((p for p in league.players if p.side == side), key=lambda p: (value(p), p.pid))
+        for k, p in enumerate(pool):
+            score[p.pid] = nd.inv_cdf((k + ONE_HALF) / len(pool)) + phase8.DRAFT_NOISE_SD * float(rng.standard_normal())
+    picks = []
+    for c in sorted(d["by_class"], key=CLASSES.index):
+        n = d["by_class"][c]
+        n = int(n) + (1 if rng.random() < n - int(n) else 0)
+        elig = sorted((p for p in league.players if p.year == c), key=lambda p: (-score[p.pid], p.pid))
+        picks += elig[:n]
+    picks.sort(key=lambda p: (-score[p.pid], p.pid))
+    out, start = {}, 0
+    for band, (r0, r1), share in d["bands"]:
+        end = len(picks) if band == d["bands"][-1][0] else min(len(picks), start + int(round(share * len(picks))))
+        for k, p in enumerate(picks[start:end]):
+            rnd = r0 + (k * (r1 - r0 + 1)) // max(end - start, 1)
+            out[p.pid] = {"pick": start + k + 1, "band": band, "round": int(rnd), "signed": bool(rng.random() < phase8.DRAFT_SIGN[p.year][band])}
+        start = end
+    return out
+
+
+def plan_offseason(league, rng, usage=None, cfg=None) -> dict:
+    """Who leaves, before anything moves: pid -> {"p": stay rate, "bucket", "stays", "reason" (leavers), "draft"
+    (a drafted player's pick: run_draft)}. One draw per player in pid order.
+    With the draft on (and cfg given): a drafted player who signs leaves, one who does not sign returns, and
+    everyone else returns with his cell's rate raised by the share of the cell the draft took, so each cell of
+    class, role and playing time keeps the source's return rate while the draft decides which of its players go."""
     b = buckets(league, usage)
+    draft = {}
+    if cfg is not None and phase8.on("draft"):
+        draft = run_draft(cfg, league, np.random.Generator(np.random.PCG64(rng.bit_generator.seed_seq.spawn(1)[0])))
+    cell = lambda p: (p.side, p.year, b[p.pid])
+    n, gone = {}, {}
+    for p in league.players:
+        n[cell(p)] = n.get(cell(p), 0) + 1
+        if draft.get(p.pid, {}).get("signed"):
+            gone[cell(p)] = gone.get(cell(p), 0) + 1
     plan = {}
     for p in league.players:
         pr = stay_rate(p, b[p.pid])
-        stays = bool(rng.random() < pr)
-        plan[p.pid] = {"p": pr, "bucket": b[p.pid], "stays": stays, "reason": None if stays else phase8.reason(p.year, b[p.pid])}
+        u = rng.random()
+        dr = draft.get(p.pid)
+        if dr is None:
+            rest = 1.0 - gone.get(cell(p), 0) / n[cell(p)]
+            pr = min(1.0, pr / rest) if rest > 0 else 0.0
+            stays = bool(u < pr)
+            why = None if stays else phase8.reason(p.year, b[p.pid], drafted=False) if draft else phase8.reason(p.year, b[p.pid])
+        else:
+            stays = not dr["signed"] and p.year != CLASSES[-1]
+            pr = 0.0 if dr["signed"] else 1.0
+            why = None if stays else "MLB Draft"
+        plan[p.pid] = {"p": pr, "bucket": b[p.pid], "stays": stays, "reason": why, "draft": dr}
     return plan
 
 
 def advance_year(cfg, league, rng, usage=None) -> dict:
     """One offseason, in place (module docstring): the plan, then its application with nobody persuaded."""
     s_plan, s_apply = rng.bit_generator.seed_seq.spawn(2)
-    plan = plan_offseason(league, np.random.Generator(np.random.PCG64(s_plan)), usage)
+    plan = plan_offseason(league, np.random.Generator(np.random.PCG64(s_plan)), usage, cfg)
     return apply_offseason(cfg, league, plan, np.random.Generator(np.random.PCG64(s_apply)))
 
 
