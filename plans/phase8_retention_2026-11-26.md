@@ -43,7 +43,7 @@ did not); the most-used juniors leave most (the draft). Seniors' rates predate t
    column and the Players Leaving stage in between. Persuasion (owner, 2026-11-26): one attempt per player, 3 to 8
    attempts per offseason by coaching attributes (the skill tree, later; 3 until then). GUESS: an attempt succeeds
    with the player's own stay rate. Reasons are display labels until steps 2 and 3 give them mechanisms.
-2. **The draft**: the sign-or-return decision from draft position and signability (`mlb_draft_2021_2026` in the
+2. **The draft** (built 2026-11-28: picks by class from the feed, the best players by pro value, sign-or-return by band; PHASE8_NOTES, The draft). Still to come: the draft-rules setting (the proposed 12-round ruleset) and money as a lever on signing.
    yardstick), replacing the "MLB Draft" label; a draft-rules setting.
 3. **Money pools and persuasion levers**: one roster budget (scholarship, revenue share, NIL collective); retention
    offers raise a player's stay rate; a paid player who still leaves refunds the offer.
