@@ -297,3 +297,15 @@ means of every rate stay within .037 logit of the draw; class shares within .03 
 class mix does not count the cuts yet: balancing pass). The first season is untouched (log hash and stat lines equal
 main's). An offseason takes about 12 s.
 
+## The draft (2026-11-28)
+
+`engine/roster.py` `run_draft`, inside `plan_offseason`: the D1 picks of each class are the feed's yearly mean
+(So 22, Jr 261, Sr 120, fifth-year 34; 437 in all), taken as the best players of the class by pro value with
+scouting noise, ordered into the round bands by the pooled D1 share of each band (round 1: 4.9%, rounds 2-5: 21.4%,
+6-10: 29.2%, 11-20: 44.6%). Each pick signs with `DRAFT_SIGN` (GUESS). A signed pick leaves; an unsigned one returns;
+everyone else returns with his cell's rate raised by the share of the cell the draft took, so every cell of class,
+role and playing time still returns at the source's rate while the draft decides which players go (the star junior
+leaves, the weak one stays). Outcomes, not inputs, five drafts: P4 230 to 253 picks (feed 238 to 279), mid 139 to 171
+(151 to 164), low 36 to 44 (18 to 32); programs with a pick 143 to 164 (148 to 171); 16 to 22 unsigned. The low tier
+is drafted too often and P4 a little too seldom (no exposure or conference premium in the pro value): balancing pass.
+
