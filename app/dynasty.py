@@ -341,7 +341,7 @@ class Dynasty:
             raise ValueError("the offseason has run: make your cuts")
         if getattr(self, "_plan", None) is None or self._plan[0] != self.year:
             s_plan = self._off_seeds(self.year + 1)[0]
-            self._plan = (self.year, roster.plan_offseason(self.league, np.random.Generator(np.random.PCG64(s_plan)), self.usage()))
+            self._plan = (self.year, roster.plan_offseason(self.league, np.random.Generator(np.random.PCG64(s_plan)), self.usage(), self.cfg))
         return self._plan[1]
 
     def persuade_left(self) -> int:
@@ -360,6 +360,8 @@ class Dynasty:
             raise ValueError("he is not leaving")
         if p.year == "5th":
             raise ValueError("his five years are up")
+        if (plan[pid].get("draft") or {}).get("signed"):
+            raise ValueError("he signed a pro contract")
         if pid in self.persuade:
             raise ValueError("one attempt per player")
         if self.persuade_left() <= 0:
@@ -1426,13 +1428,18 @@ def leaving_json(d: Dynasty) -> dict:
         if e["stays"]:
             continue
         tried = d.persuade.get(p.pid)
-        rows.append(dict(player_json(p), year=_year(p), reason=e["reason"], chance=round(100 * e["p"]),
-                         can_ask=p.year != "5th" and tried is None and d.persuade_left() > 0,
-                         status="final" if p.year == "5th" else "leaving" if tried is None else "staying" if tried else "refused",
+        dr = e.get("draft")
+        signed = bool(dr and dr["signed"])              # a drafted player who signed is gone: no persuading him
+        rows.append(dict(player_json(p), year=_year(p), reason=(f"MLB Draft, round {dr['round']}" if signed else e["reason"]), chance=round(100 * e["p"]),
+                         can_ask=p.year != "5th" and not signed and tried is None and d.persuade_left() > 0,
+                         status="signed" if signed else "final" if p.year == "5th" else "leaving" if tried is None else "staying" if tried else "refused",
                          line=(_bat_stats(d.bstats[p.pid]) if p.side == "bat" else _pit_stats(d.pstats[p.pid]))))
-    rows.sort(key=lambda r: (r["status"] == "final", -r["chance"]))
+    rows.sort(key=lambda r: (r["status"] in ("final", "signed"), -r["chance"]))
     n = len(d.team.batters + staff(d.team))
-    return {"year": d.year, "players": rows, "roster": n, "returning": n - len(rows) + sum(1 for r in rows if r["status"] == "staying"),
+    mine = [dict(pid=int(p.pid), name=p.name, year=_year(p), pos=player_json(p)["pos"], round=plan[p.pid]["draft"]["round"], pick=plan[p.pid]["draft"]["pick"],
+                 signed=plan[p.pid]["draft"]["signed"]) for p in d.team.batters + staff(d.team) if plan[p.pid].get("draft")]
+    mine.sort(key=lambda x: x["pick"])
+    return {"year": d.year, "players": rows, "roster": n, "drafted": mine, "draft_picks": sum(1 for e in plan.values() if e.get("draft")), "returning": n - len(rows) + sum(1 for r in rows if r["status"] == "staying"),
             "attempts": phase8.PERSUADE_ATTEMPTS, "attempts_left": d.persuade_left(), "attempts_max": phase8.PERSUADE_ATTEMPTS_MAX}
 
 
@@ -1688,7 +1695,7 @@ def summary_json(d: Dynasty) -> dict:
             # Phase 8: Year 2 is playable once every player carries a class year (a dynasty started before does not)
             "camp": d.camp_open(), "next_year": d.year + 1, "can_advance": d.stage == "done" and all(getattr(t, "tb", None) is not None for t in d.league.teams) and all(getattr(p, "year", "") for p in d.league.players),
             "history": getattr(d, "history", []),
-            "offseason": ["Transfer portal", "MLB draft", "Recruiting", "Roster cuts"]}
+            "offseason": ["Transfer portal", "Recruiting", "Money"]}
 
 
 # ---- the player page ---------------------------------------------------------------------------------

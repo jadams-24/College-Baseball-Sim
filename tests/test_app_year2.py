@@ -184,3 +184,32 @@ def test_camp_and_the_users_cuts():
     assert {x[0] for x in out["arrived"]} == {x["uid"] for x in c["players"] if x["status"] != "returning"} - set(cuts)
     d.advance("game", True)                     # the new season plays
     assert d.pending is not None or d.reg_games
+
+
+def test_the_draft_in_the_leaving_list():
+    """Drafted players show their round; one who signed cannot be persuaded; one who did not sign is returning."""
+    cfg = phase2.load()
+    found = False
+    for tid in (TID, 3, 40, 77, 150, 201):
+        d = dm.Dynasty(cfg, 17, "t")
+        d.start(tid)
+        d.advance("game", True)
+        d.sim_game()
+        d.stage = "done"
+        L = dm.leaving_json(d)
+        plan = d.off_plan()
+        mine = d.team.batters + dm.staff(d.team)
+        assert {x["pid"] for x in L["drafted"]} == {p.pid for p in mine if plan[p.pid]["draft"]} and 400 < L["draft_picks"] < 470
+        rows = {x["pid"]: x for x in L["players"]}
+        for x in L["drafted"]:
+            if x["signed"]:
+                found = True
+                r = rows[x["pid"]]
+                assert r["status"] == "signed" and not r["can_ask"] and r["reason"] == f"MLB Draft, round {x['round']}"
+                with pytest.raises(ValueError):
+                    d.persuade_player(x["pid"])
+            else:
+                assert x["pid"] not in rows or x["year"] == "5th"
+        if found:
+            break
+    assert found
