@@ -192,6 +192,7 @@ class Dynasty:
             raise ValueError("the dynasty has started")
         self.tid = int(tid)
         self._start_season()
+        ensure_money(self)
 
     def _start_season(self) -> None:
         """The season of this year's league from this year's seeds: schedule, the games each team drops, the engine."""
@@ -229,6 +230,7 @@ class Dynasty:
         if any(getattr(t, "tb", None) is None for t in self.league.teams) or not all(getattr(p, "year", "") for p in self.league.players):
             raise ValueError("this dynasty was started before class years existed: start a new dynasty to play Year 2")
         done = summary_json(self)
+        self._money_recs = money_records(self)                 # the finished year's records: winning moves the pools (engine.money)
         hist = getattr(self, "history", [])
         hist.append({k: done[k] for k in ("year", "team", "record", "conf_record", "rpi_rank", "result", "conference_champion", "champion", "runner_up")})
         self.history = hist
@@ -276,6 +278,12 @@ class Dynasty:
         self.mgr = None
         self._players = None
         self._start_season()
+        from engine import money
+        if getattr(self.league, "money", None) is None:
+            ensure_money(self)
+        else:
+            money.offseason(self.cfg, self.league, self.year, getattr(self, "_money_recs", None))
+        self._money_recs = None
 
     def new_year(self) -> dict:
         """The whole offseason at once, the AI making the user's cuts (tests, and a user who skips camp)."""
@@ -1462,6 +1470,57 @@ def lineup_json(d: Dynasty) -> dict:
                "series": nj["series"], "stage": nj["stage"], "starter": (nj.get("probables") or {}).get(opp_side)}
     return {"team": d.tname(d.tid), "lineup": list(pref or default), "custom": pref is not None, "default": default, "next": nxt,
             "batters": [dict(player_json(p), stats=_bat_stats(d.bstats[p.pid]), hand=_hand(p), year=_year(p)) for p in d.team.batters]}
+
+
+# ---- money pools (Phase 8 bookkeeping: engine/money.py) ------------------------------------------------------
+def ensure_money(d: Dynasty) -> None:
+    """Set up the pools and every rostered player's deal (a new dynasty, or a save from before the money pools)."""
+    from engine import money
+    from config import phase8
+    if phase8.on("money") and getattr(d.league, "money", None) is None:
+        money.setup(d.cfg, d.league, d.seed, d.year)
+
+
+def money_records(d: Dynasty) -> dict:
+    """tid -> {"w", "l", "reach"}: every team's record this season (postseason included) and how far it went."""
+    rec = {t.tid: {"w": 0, "l": 0, "reach": None} for t in d.league.teams}
+    games = [(g[1], g[2], g[3], g[4]) for g in d.reg_games] + [(r["home"], r["away"], r["hr"], r["ar"]) for r in d.post_calls]
+    for h, a, hr, ar in games:
+        win, lose = (h, a) if hr > ar else (a, h)
+        rec[win]["w"] += 1
+        rec[lose]["l"] += 1
+    field = (d.post.get("field") or {}).get("field") or []
+    for t in field:
+        rec[t]["reach"] = "regional"
+    for r in d.post_calls:
+        if r["stage"] == "super":
+            rec[r["home"]]["reach"] = rec[r["away"]]["reach"] = "super"
+    for t in (d.post.get("ncaa") or {}).get("cws") or []:
+        rec[t]["reach"] = "omaha"
+    return rec
+
+
+def budget_json(d: Dynasty, tid: int | None = None) -> dict:
+    """A program's budget (the Budget screen): its pools, what is committed and free, and each player's deal; with
+    the median of its tier for comparison. Bookkeeping only until Phase 9 offers."""
+    from engine import money
+    ensure_money(d)
+    t = d.team if tid is None else d.league.teams[tid]
+    j = money.team_json(d.league, t.tid)
+    tier = [money.team_json(d.league, u.tid) for u in d.league.teams if u.tier == t.tier]
+    med = lambda f: float(np.median([f(x) for x in tier]))
+    role = {"regular": "regular", "bench": "bench", "sp_weekend": "weekend starter", "sp_midweek": "midweek starter", "rp": "reliever"}
+    players = []
+    for p in money.roster(t):
+        m = money.player_json(d.league, p, t.tid)
+        if m:
+            players.append(dict(m, pid=p.pid, name=p.name, year=_year(p), pos=(p.pos or "P").upper() if p.side == "bat" else "P",
+                                role=role.get(p.group, p.group)))
+    players.sort(key=lambda x: (-x["total"], x["name"]))
+    return {"team": d.tname(t.tid), "tid": t.tid, "tier": t.tier, "budget": j, "players": players,
+            "tier_median": {"equivalents": med(lambda x: x["scholarship"]["equivalents"]), "budget": med(lambda x: x["budget"]),
+                            "revenue_share": med(lambda x: x["revenue_share"]["pool"]), "nil": med(lambda x: x["nil"]["capacity"])},
+            "tier_rank": 1 + sum(1 for x in tier if x["budget"] + x["nil"]["capacity"] > j["budget"] + j["nil"]["capacity"]), "tier_teams": len(tier)}
 
 
 def roster_json(d: Dynasty, tid: int | None = None) -> dict:

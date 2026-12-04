@@ -28,8 +28,8 @@
   }
   function setScreen(name) { D.screen = name; render(); }
   // the top bar's tabs group the screens: Hub (and the year in review), Roster (roster, stats), Schedule (schedule, standings, postseason)
-  const GROUPS = { hub: ["hub"], roster: ["roster", "stats"], schedule: ["schedule", "standings", "postseason"], lineup: ["lineup"], draft: ["prospects", "mock", "program"] };
-  const LABEL = { hub: "Hub", roster: "Roster", stats: "Stats", schedule: "Schedule", standings: "Standings", postseason: "Postseason", summary: "Year in review", lineup: "Lineup",
+  const GROUPS = { hub: ["hub"], roster: ["roster", "stats", "budget"], schedule: ["schedule", "standings", "postseason"], lineup: ["lineup"], draft: ["prospects", "mock", "program"] };
+  const LABEL = { hub: "Hub", roster: "Roster", stats: "Stats", schedule: "Schedule", standings: "Standings", postseason: "Postseason", summary: "Year in review", lineup: "Lineup", budget: "Budget",
                   prospects: "Top 100 prospects", mock: "Mock draft", program: "Your program" };
   function tabOf(screen) { for (const [tab, scs] of Object.entries(GROUPS)) if (scs.includes(screen)) return tab; return "hub"; }
   function renderSubnav() {
@@ -166,9 +166,9 @@
     window.cbsCalendar.set(D.hub.calendar);          // this dynasty's year: every date on these screens maps through it
     topbar("dyn");
     renderSubnav();
-    const fn = { hub: renderHub, schedule: renderSchedule, standings: renderStandings, stats: renderStats, roster: renderRoster, lineup: renderLineup, postseason: renderPostseason, summary: renderSummary,
+    const fn = { hub: renderHub, schedule: renderSchedule, standings: renderStandings, stats: renderStats, roster: renderRoster, lineup: renderLineup, postseason: renderPostseason, summary: renderSummary, budget: renderBudget,
                  prospects: renderProspects, mock: renderMock, program: renderProgram }[D.screen] || renderHub;
-    const cached = { schedule: false, standings: !!D.cache.standings, stats: !!D.cache.stats, roster: !!D.cache.roster, lineup: !!D.cache.lineup, postseason: false, summary: false, hub: true,
+    const cached = { schedule: false, standings: !!D.cache.standings, stats: !!D.cache.stats, roster: !!D.cache.roster, lineup: !!D.cache.lineup, budget: !!D.cache.budget, postseason: false, summary: false, hub: true,
                      prospects: !!D.cache.draft, mock: !!D.cache.draft, program: !!D.cache.draft }[D.screen];
     if (!cached) $("#dyn-main").innerHTML = LD.skeletonPanel(LABEL[D.screen] || "", D.screen === "standings" ? 12 : 14, D.screen === "roster" || D.screen === "stats" ? 8 : 5);
     const run = D.screen;
@@ -427,6 +427,31 @@
     const offPanel = off ? `<div class="panel"><div class="hdr">Year ${off.year} offseason <span class="sub">${off.left.length} left · ${off.arrived.length} arrived${off.persuaded ? ` · ${off.persuaded} persuaded to stay` : ""}${off.cut && off.cut.length ? ` · ${off.cut.length} cut in camp` : ""} · class shown as of each list (departures: last season's class)</span></div><div class="body tight"><div class="off-grid"><div><h3>Departures</h3><table class="tbl"><tr><th>Class</th><th>Name</th><th>Role</th><th>Pos</th><th>Reason</th></tr>${off.left.map(mv).join("")}</table></div><div><h3>Newcomers</h3><table class="tbl"><tr><th>Class</th><th>Name</th><th>Role</th><th>Pos</th></tr>${off.arrived.map(mv).join("")}</table></div></div></div></div>` : "";
     $("#dyn-main").innerHTML = `${offPanel}<div class="panel"><div class="hdr">${esc(r.team)} batters <span class="sub">B/T = bats (S for a switch hitter) / throws · Yr = class on the five-year clock (Fr, So, Jr, Sr, 5th) · Risk = risk of leaving after the season, from his class and playing time (hover for the odds and the reason) · Chg = rating points gained last offseason · Upside = projected improvement before he leaves (hover for each rating's range)</span></div><div class="body tight scroll-x">${bat}</div></div>
       <div class="panel"><div class="hdr">${esc(r.team)} pitchers <span class="sub">rest: the last outing's date and pitches (the AI's rest rule reads these)</span></div><div class="body tight scroll-x">${pit}</div></div>`;
+  }
+
+  // ---- the Budget screen (Phase 8 money pools, bookkeeping until Phase 9 offers): the program's three pools and
+  // each player's deal ----
+  const usd = (v) => (v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${Math.round(v / 1e3)}K` : v > 0 ? `$${Math.round(v)}` : "–");
+  const usd0 = (v) => (v > 0 ? usd(v) : "$0");
+  async function renderBudget() {
+    const j = D.cache.budget || (await raw(`/api/dynasties/${D.id}/budget`));
+    D.cache.budget = j;
+    const b = j.budget, m = j.tier_median, tier = j.tier.toUpperCase();
+    const meter = (used, total) => { const pc = total > 0 ? Math.min(100, (100 * used) / total) : 0; return `<div class="mbar"><i style="width:${pc.toFixed(1)}%"></i></div>`; };
+    const pool = (title, big, sub, used, total, note) => `<div class="panel tile pool"><div class="hdr">${title}</div><div class="body"><div class="big stat">${big}</div>${meter(used, total)}<div class="muted">${sub}</div><div class="muted small">${note}</div></div></div>`;
+    const sch = b.scholarship, rv = b.revenue_share, nl = b.nil;
+    const pools = `<div class="pools">
+      ${pool("Scholarships", `${sch.used} / ${sch.equivalents}`, `equivalents used · ${usd(sch.dollars)} · ${sch.full} full, ${sch.players - sch.full} partial`, sch.used, sch.equivalents,
+             `${b.public ? `cost of attendance ${usd(b.coa.in_state)} in-state, ${usd(b.coa.out_of_state)} out-of-state` : `cost of attendance ${usd(b.coa.in_state)} (private)`} · ${tier} median ${(+m.equivalents).toFixed(1)} equivalents${b.opt_in ? "" : " · not opted in to revenue sharing: held at 11.7"}`)}
+      ${pool("Revenue share", usd0(rv.pool), rv.pool > 0 ? `${usd0(rv.used)} paid to ${rv.players} players · ${usd0(rv.free)} free` : "nothing allocated to baseball", rv.used, rv.pool,
+             b.opt_in ? `the athletic director's baseball allocation · ${tier} median ${usd0(m.revenue_share)}` : "this school is not opted in to revenue sharing")}
+      ${pool("NIL collective", usd(nl.capacity), `${usd0(nl.committed)} committed to ${nl.players} players · ${usd0(nl.reserve)} in reserve`, nl.committed, nl.capacity,
+             `the collective's money, not the school's · outside the cap · ${tier} median ${usd0(m.nil)}`)}</div>`;
+    const head = `<div class="panel"><div class="hdr">${esc(j.team)} budget <span class="sub">Year ${b.year} · school money ${usd0(b.budget)} (scholarships + revenue share) · ${usd0(b.cap_counted)} counts against the athletics-wide cap of ${usd(b.athletics_cap)} · #${j.tier_rank} of ${j.tier_teams} in ${tier} by total money</span></div>
+      <div class="body muted">Deals are set by the staff for now: returning players keep theirs, newcomers are paid from what leavers free up, and winning grows the revenue share and the collective. Offers and negotiation come with recruiting (Phase 9). Most amounts are estimates (GUESS) built from public figures.</div></div>`;
+    const rows = j.players.map((p) => `<tr><td>${p.pos}</td><td class="nm"><a class="plink" data-pid="${p.pid}">${esc(p.name)}</a> <span class="muted">${esc(p.role)}</span></td><td class="muted">${p.year}</td><td class="muted">${p.in_state ? "In-state" : "Out-of-state"}</td><td class="num">${p.sch > 0 ? Math.round(p.sch * 100) + "%" : "–"}</td><td class="num">${usd(p.sch_usd)}</td><td class="num">${usd(p.rev)}</td><td class="num">${usd(p.nil)}</td><td class="num"><b>${usd(p.total)}</b></td></tr>`).join("");
+    const table = `<div class="panel"><div class="hdr">Player deals <span class="sub">Schol = share of a scholarship and its dollars at his cost of attendance · Rev = revenue share · NIL = commitment from the collective · sorted by total</span></div><div class="body tight scroll-x"><table class="tbl"><tr><th>Pos</th><th>Name</th><th>Yr</th><th>Residency</th><th class="num">Schol</th><th class="num">Schol $</th><th class="num">Rev share</th><th class="num">NIL</th><th class="num">Total</th></tr>${rows}</table></div></div>`;
+    $("#dyn-main").innerHTML = head + pools + table;
   }
 
   // ---- the Lineup tab (owner request 2026-11-26): the preferred starting nine in batting order. Used when the AI
