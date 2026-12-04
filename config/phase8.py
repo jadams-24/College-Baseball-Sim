@@ -7,7 +7,8 @@ from __future__ import annotations
 FEATURES = {"classes": True,
             "development": True,
             "camp": True,
-            "draft": True}              # every player carries a class year on the five-year clock (engine.roster)
+            "draft": True,
+            "money": True}              # engine.money: the money pools (bookkeeping only)              # every player carries a class year on the five-year clock (engine.roster)
 
 
 def on(feature: str) -> bool:
@@ -213,3 +214,53 @@ def draft() -> dict:
         tot = sum(pooled[b]["d1"] for b, _ in DRAFT_BANDS)
         _DRAFT = {"by_class": by_class, "bands": [(b, r, pooled[b]["d1"] / tot) for b, r in DRAFT_BANDS]}
     return _DRAFT
+
+
+# ---- money pools (engine.money): bookkeeping only, owner decision 2026-11-26 (plan decision 4) -----------------
+# Three pools per program, the spec's Section 6: scholarship aid, a revenue-share allocation, the NIL collective.
+# Nothing in the engine or any gated row reads them; no offers until Phase 9. Sources: data/phase8_11/manual_entries.json
+# program_money_public_2025_26 (PHASE8_NOTES sections 9-10, Money pools), EADA baseball expenses in
+# data/schools/report_cards.csv, IPEDS HD2024 CONTROL (public or private).
+# Cost of attendance, 2025-26, national averages (College Board, Trends in College Pricing and Student Aid 2025, Figure
+# CP-1: public four-year in-state 30,990, out-of-state 50,920, private nonprofit four-year 65,470). Grade B: national
+# averages, not each school's (IPEDS IC_AY per school is the replacement; not fetchable from this sandbox).
+COA = {"public_in": 30990, "public_out": 50920, "private": 65470}
+COA_GROWTH = 0.03            # GUESS: a year's rise in the published budget (2025 report: just under 3% nominal at publics)
+OLD_LIMIT = 11.7             # the pre-House scholarship limit: opt-outs stay at it; aid above it counts against the cap (16.13.1.5)
+AID_OVER_LIMIT_CAP = 2500000 # ... up to this much (16.13.1.5; manual_entries scholarships_after_11_7, A)
+REV_CAP = {1: 21580000}      # the athletics-wide revenue-share cap, 2026-27 (collegesportscommission.org, A): context only
+REV_CAP_GROWTH = 0.04        # +4% expected in 2027-28 (B), then recalculated every three years; held at 4% (GUESS)
+# Opt-outs: 54 D1 baseball programs not opted in to revenue sharing (Sportico via baseballcollegian.com, 2026-03-18, B),
+# counted by conference. Which members: the conference's lowest EADA baseball budgets.  GUESS (who); counts B.
+# Big Sky has no baseball here; the source's 5 "others" are not identified and are left opted in.
+OPT_OUTS = {"Ivy League": 8, "Patriot": 10, "NEC": 8, "ASUN": 5, "Big South": 4, "MAAC": 3, "Southland": 2,
+            "SoCon": 2, "America East": 2}
+# Scholarship equivalents by the school's EADA baseball budget percentile within its tier, p: lo + slope x p, capped at
+# the 34-man ceiling. Shape from the source (D): full funding at a minority of P4 programs, 20-30 at most of the rest
+# of P4, 11.7 or less at most mid and low programs.  GUESS: the lines, every number.
+SCHOLARSHIP_EQ = {"p4": (20.0, 18.7), "mid": (8.0, 7.4), "low": (5.0, 6.7)}
+ROSTER_CEILING = 34
+# Revenue share, dollars a year, by the same percentile: P4 max x p^1.5 (median about 390K: Texas Tech's 389,500 in
+# 2025-26 and LSU's 1.08M plan for 2026-27 bracket it; "P4 median under $500K"); mid only above its median, up to
+# MID_MAX; low zero ("mostly zero").  GUESS (grade D), every number.
+REV_SHARE = {"p4": 1100000, "mid": 150000, "low": 0}
+REV_SHARE_POWER = 1.5
+# The NIL collective's yearly capacity (not the school's money; outside the cap): a tier base times
+# NIL_SPREAD[0] + NIL_SPREAD[1] x q, q the mean of the school's Brand Exposure and Facilities scores as percentiles
+# within its tier. No baseball payroll is public (manual_entries nil_baseball: anecdotes only, a mid-major ace's
+# $400K transfer offer; SportsGrid valuations $125K-$850K).  GUESS (grade D), every number.
+NIL_BASE = {"p4": 1000000, "mid": 200000, "low": 40000}
+NIL_SPREAD = (0.4, 1.2)
+# Winning moves both school-side pools from year to year: target x (1 + WIN_SLOPE x (win pct - .5)) x the postseason
+# bonus, and each year's pool moves SMOOTH of the way to its target.  GUESS, every number.
+WIN_SLOPE = {"nil": 0.8, "rev": 0.3}
+POST_BONUS = {"nil": {"omaha": 1.25, "super": 1.10, "regional": 1.05}, "rev": {"omaha": 1.08, "super": 1.04, "regional": 1.02}}
+SMOOTH = 0.3
+# Allocation to players (the AI's and, until Phase 9 offers, the user's): players are ordered by pro value (engine.roster
+# run_draft's percentile within his side) and weighted by z, the normal score of his rank on his own roster (the best
+# of 35 about +2.2).  GUESS: the weights and counts (the best player takes about 30% of the NIL commitments).
+SCH_WEIGHT = 0.8             # scholarship % proportional to exp(SCH_WEIGHT x z), at most 100%, in steps of SCH_STEP
+SCH_STEP = 0.05
+REV_TOP, REV_WEIGHT = 8, 1.0 # revenue share to the best REV_TOP players, proportional to exp(REV_WEIGHT x z)
+NIL_TOP, NIL_WEIGHT = 10, 1.2  # NIL commitments to the best NIL_TOP players, proportional to exp(NIL_WEIGHT x z)
+NIL_COMMIT = 0.8             # share of the collective's capacity committed to players; the rest is its reserve
