@@ -511,6 +511,15 @@ def roster(did: str):
     return _read(lambda: dyn_mod.roster_json(_get(did)))
 
 
+@router.get("/api/dynasties/{did}/budget")
+def budget(did: str, tid: int | None = None):
+    """The money pools (Phase 8 bookkeeping): the program's budget and each player's deal."""
+    d = _get(did)
+    if tid is not None and not 0 <= tid < len(d.league.teams):
+        raise HTTPException(404, "unknown team")
+    return _read(lambda: dyn_mod.budget_json(d, tid))
+
+
 @router.get("/api/dynasties/{did}/lineup")
 def lineup(did: str):
     """The Lineup tab: the preferred starting nine (or the AI's everyday nine) and the team's batters."""
