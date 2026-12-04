@@ -5,3 +5,5 @@ requests==2.33.1
 fastapi==0.142.4
 uvicorn==0.53.0
 httpx==0.28.1
+opentelemetry-api==1.45.2   # fastapi 0.142.4 telemetry breaks on 1.46.0 (get_logger signature, 2026-12-04)
+starlette==1.10.0
