@@ -309,3 +309,25 @@ leaves, the weak one stays). Outcomes, not inputs, five drafts: P4 230 to 253 pi
 (151 to 164), low 36 to 44 (18 to 32); programs with a pick 143 to 164 (148 to 171); 16 to 22 unsigned. The low tier
 is drafted too often and P4 a little too seldom (no exposure or conference premium in the pro value): balancing pass.
 
+## Money pools (2026-12-04)
+
+`engine/money.py`, constants in `config.phase8` (money section): one roster budget per program, as bookkeeping (plan
+decision 4). Nothing in the engine, the offseason or any gated row reads it, and its only draw (each player's
+in-state flag) has its own keyed stream: setting it up and running it leaves every player, roster and order identical
+(`tests/test_money.py`).
+
+- **Scholarships:** equivalents by the school's EADA baseball budget percentile within its tier (P4 20 to 34, mid 8 to
+  15, low 5 to 12; the 40 opt-outs at most 11.7). A deal is a share of a scholarship (5% steps); its dollars are that
+  share of the College Board 2025-26 cost of attendance: public in-state 30,990, out-of-state 50,920, private 65,470
+  (IPEDS HD2024 says which schools are public). Aid above 11.7 equivalents counts against the athletics-wide cap up to
+  $2.5M (16.13.1.5).
+- **Revenue share:** P4 median about 390K (Texas Tech 389,500; LSU's 1.08M plan at the top), mid only above its
+  median (up to 150K), low and opt-outs zero.
+- **NIL collective:** capacity by tier (P4 about 1.0M, mid 200K, low 40K at the median), scaled by Brand Exposure and
+  Facilities; 80% committed to players, the rest a reserve. Not the school's money, outside the cap.
+- **Year to year:** returners keep their deals; leavers free theirs; newcomers are paid from what is free, by value.
+  The revenue share and the collective move 30% a year toward a target set by winning and the postseason.
+
+First draw (seed 7), median P4 / mid / low: equivalents 29 / 12 / 8; scholarship dollars 1.37M / 537K / 421K;
+revenue share 389K / 0 / 0; NIL capacity 972K / 193K / 38K. Every number past the cost of attendance and the rules
+is GUESS (GUESSES.md). Not yet: offers, asking prices, raises, NIL that falls through, AI budget choices (Phase 9).
