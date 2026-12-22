@@ -80,7 +80,7 @@ ncaa_team_id,team,unitid,instnm,city,state,latitude,longitude,match
 596548,George Mason,232186,George Mason University,Fairfax,VA,38.83195,-77.307063,name
 596549,George Washington,131469,George Washington University,Washington,DC,38.89923,-77.048363,name
 596550,Georgetown,131496,Georgetown University,Washington,DC,38.908809,-77.073463,override
-596554,Georgia,139861,Georgia College & State University,Milledgeville,GA,33.082787,-83.231962,name
+596554,Georgia,139959,University of Georgia,Athens,GA,33.956262,-83.374039,override
 596552,Georgia St.,139940,Georgia State University,Atlanta,GA,33.7527,-84.38667,name
 596553,Georgia Tech,139755,Georgia Institute of Technology-Main Campus,Atlanta,GA,33.77242,-84.394832,name
 596555,Gonzaga,235316,Gonzaga University,Spokane,WA,47.666531,-117.400625,name
@@ -198,7 +198,7 @@ ncaa_team_id,team,unitid,instnm,city,state,latitude,longitude,match
 596696,Queens (NC),199412,Queens University of Charlotte,Charlotte,NC,35.189051,-80.833509,override
 596654,Quinnipiac,130226,Quinnipiac University,Hamden,CT,41.418915,-72.894117,name
 596655,Radford,233277,Radford University,Radford,VA,37.136907,-80.549728,name
-596656,Rhode Island,217420,Rhode Island College,Providence,RI,41.842415,-71.46556,name
+596656,Rhode Island,217484,University of Rhode Island,Kingston,RI,41.484691,-71.527356,override
 596657,Rice,227757,Rice University,Houston,TX,29.717897,-95.402035,name
 596658,Richmond,233374,University of Richmond,University of Richmond,VA,37.577393,-77.538806,name
 596659,Rider,186283,Rider University,Lawrenceville,NJ,40.278796,-74.737833,name
