@@ -238,7 +238,7 @@ class Dynasty:
         plan, kept = self.off_plan(), {pid for pid, ok in self.persuade.items() if ok}
         self._uid_before = {p.pid: p.uid for p in self.team.batters}
         s_apply = self._off_seeds(nxt)[1]
-        info = roster.apply_offseason(self.cfg, self.league, plan, np.random.Generator(np.random.PCG64(s_apply)), kept=kept, hold={self.tid})
+        info = roster.apply_offseason(self.cfg, self.league, plan, np.random.Generator(np.random.PCG64(s_apply)), kept=kept, hold={self.tid}, records=self._money_recs)      # the season's results move the programs too
         self.persuade, self._plan, self._risk = {}, None, None
         self.offseason = dict(info["teams"][self.tid], year=nxt, left_by_class=info["left"], arrived_by_class=info["arrived"], returned=info["returned"], persuaded=len(kept))
         if not self.camp_open():                 # camp off (config.phase8): nothing to cut
