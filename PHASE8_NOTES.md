@@ -311,7 +311,7 @@ is drafted too often and P4 a little too seldom (no exposure or conference premi
 
 ## Money pools (2026-12-04)
 
-`engine/money.py`, constants in `config.phase8` (money section): one roster budget per program, as bookkeeping (plan
+`program/money.py` (its own layer, not `engine/`: it reads the school report cards, which the engine never does), constants in `config.phase8` (money section): one roster budget per program, as bookkeeping (plan
 decision 4). Nothing in the engine, the offseason or any gated row reads it, and its only draw (each player's
 in-state flag) has its own keyed stream: setting it up and running it leaves every player, roster and order identical
 (`tests/test_money.py`).

@@ -38,7 +38,7 @@ def _pct(values: dict) -> dict:
     """Mid-rank percentile of each key's value among the dict's values (0 to 1)."""
     keys = sorted(values, key=lambda k: (values[k], k))
     n = len(keys)
-    return {k: (i + 0.5) / n for i, k in enumerate(keys)}
+    return {k: (i + phase8.ONE_HALF) / n for i, k in enumerate(keys)}
 
 
 @functools.lru_cache(maxsize=1)
@@ -74,7 +74,7 @@ def schools() -> dict:
             out[t] = {"tier": tier, "conference": rows[t]["conference"], "state": rows[t]["state"],
                       "public": control.get(rows[t]["unitid"], "1") == "1", "budget_pct": bp[t],
                       "nil_q": (bq[t] + fq[t]) / 2, "budget_eada": exp[t] if exp[t] is not None else med, "opt_in": True,
-                      "in_state_p": share.get((rows[t]["state"], tier), share.get((rows[t]["state"], "all"), 0.4))}
+                      "in_state_p": share.get((rows[t]["state"], tier), share.get((rows[t]["state"], "all"), phase8.IN_STATE_DEFAULT))}
     for conf, n in phase8.OPT_OUTS.items():                      # the conference's lowest EADA budgets (GUESS: who)
         members = sorted((t for t in out if out[t]["conference"] == conf), key=lambda t: (out[t]["budget_eada"], t))
         for t in members[:n]:
@@ -97,7 +97,7 @@ def _targets(info: dict, rec: dict | None) -> dict:
     if tier == "p4":
         rev = phase8.REV_SHARE["p4"] * p ** phase8.REV_SHARE_POWER
     elif tier == "mid":
-        rev = phase8.REV_SHARE["mid"] * max(p - 0.5, 0.0) / 0.5
+        rev = phase8.REV_SHARE["mid"] * max(p - phase8.ONE_HALF, 0.0) / phase8.ONE_HALF
     else:
         rev = float(phase8.REV_SHARE["low"])
     if not info["opt_in"]:
@@ -105,9 +105,9 @@ def _targets(info: dict, rec: dict | None) -> dict:
     nil = phase8.NIL_BASE[tier] * (phase8.NIL_SPREAD[0] + phase8.NIL_SPREAD[1] * info["nil_q"])
     if rec:
         g = rec["w"] + rec["l"]
-        wp = rec["w"] / g if g else 0.5
+        wp = rec["w"] / g if g else phase8.ONE_HALF
         for k in ("rev", "nil"):
-            m = (1 + phase8.WIN_SLOPE[k] * (wp - 0.5)) * phase8.POST_BONUS[k].get(rec.get("reach"), 1.0)
+            m = (1 + phase8.WIN_SLOPE[k] * (wp - phase8.ONE_HALF)) * phase8.POST_BONUS[k].get(rec.get("reach"), 1.0)
             if k == "rev":
                 rev *= m
             else:
@@ -126,7 +126,7 @@ def _value_z(cfg, league) -> dict:
     for side, value in (("bat", lambda p: _bat_value(cfg, p)), ("pit", _PIT_QUALITY)):
         pool = sorted((p for p in league.players if p.side == side), key=lambda p: (value(p), p.pid))
         for k, p in enumerate(pool):
-            z[p.uid] = nd.inv_cdf((k + 0.5) / len(pool))
+            z[p.uid] = nd.inv_cdf((k + phase8.ONE_HALF) / len(pool))
     return z
 
 
@@ -182,7 +182,7 @@ def _allocate(cfg, league, tid: int, z: dict, new: list) -> None:
     # weights by rank within the team (league value orders them): the normal score of his rank on this roster
     rank = sorted(ros, key=lambda p: (-z.get(p.uid, 0.0), p.uid))
     nd = NormalDist()
-    tz = {id(p): nd.inv_cdf(1 - (k + 0.5) / len(rank)) for k, p in enumerate(rank)}
+    tz = {id(p): nd.inv_cdf(1 - (k + phase8.ONE_HALF) / len(rank)) for k, p in enumerate(rank)}
     free_eq = max(b["eq"] - sum(p.money["sch"] for p in old), 0.0)
     shares = _scholarships([np.exp(phase8.SCH_WEIGHT * tz[id(p)]) for p in new], free_eq)
     for p, s in zip(new, shares):

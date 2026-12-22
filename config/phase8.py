@@ -8,7 +8,7 @@ FEATURES = {"classes": True,
             "development": True,
             "camp": True,
             "draft": True,
-            "money": True}              # engine.money: the money pools (bookkeeping only)              # every player carries a class year on the five-year clock (engine.roster)
+            "money": True}              # program.money: the money pools (bookkeeping only); classes: every player carries a class year on the five-year clock (engine.roster)
 
 
 def on(feature: str) -> bool:
@@ -216,7 +216,7 @@ def draft() -> dict:
     return _DRAFT
 
 
-# ---- money pools (engine.money): bookkeeping only, owner decision 2026-11-26 (plan decision 4) -----------------
+# ---- money pools (program.money): bookkeeping only, owner decision 2026-11-26 (plan decision 4) -----------------
 # Three pools per program, the spec's Section 6: scholarship aid, a revenue-share allocation, the NIL collective.
 # Nothing in the engine or any gated row reads them; no offers until Phase 9. Sources: data/phase8_11/manual_entries.json
 # program_money_public_2025_26 (PHASE8_NOTES sections 9-10, Money pools), EADA baseball expenses in
@@ -225,6 +225,7 @@ def draft() -> dict:
 # CP-1: public four-year in-state 30,990, out-of-state 50,920, private nonprofit four-year 65,470). Grade B: national
 # averages, not each school's (IPEDS IC_AY per school is the replacement; not fetchable from this sandbox).
 COA = {"public_in": 30990, "public_out": 50920, "private": 65470}
+IN_STATE_DEFAULT = 0.4       # GUESS: in-state share for a state with no 2025 roster row (the tiers run 39 to 45%)
 COA_GROWTH = 0.03            # GUESS: a year's rise in the published budget (2025 report: just under 3% nominal at publics)
 OLD_LIMIT = 11.7             # the pre-House scholarship limit: opt-outs stay at it; aid above it counts against the cap (16.13.1.5)
 AID_OVER_LIMIT_CAP = 2500000 # ... up to this much (16.13.1.5; manual_entries scholarships_after_11_7, A)

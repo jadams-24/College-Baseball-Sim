@@ -230,7 +230,7 @@ class Dynasty:
         if any(getattr(t, "tb", None) is None for t in self.league.teams) or not all(getattr(p, "year", "") for p in self.league.players):
             raise ValueError("this dynasty was started before class years existed: start a new dynasty to play Year 2")
         done = summary_json(self)
-        self._money_recs = money_records(self)                 # the finished year's records: winning moves the pools (engine.money)
+        self._money_recs = money_records(self)                 # the finished year's records: winning moves the pools (program.money)
         hist = getattr(self, "history", [])
         hist.append({k: done[k] for k in ("year", "team", "record", "conf_record", "rpi_rank", "result", "conference_champion", "champion", "runner_up")})
         self.history = hist
@@ -278,7 +278,7 @@ class Dynasty:
         self.mgr = None
         self._players = None
         self._start_season()
-        from engine import money
+        from program import money
         if getattr(self.league, "money", None) is None:
             ensure_money(self)
         else:
@@ -1472,10 +1472,10 @@ def lineup_json(d: Dynasty) -> dict:
             "batters": [dict(player_json(p), stats=_bat_stats(d.bstats[p.pid]), hand=_hand(p), year=_year(p)) for p in d.team.batters]}
 
 
-# ---- money pools (Phase 8 bookkeeping: engine/money.py) ------------------------------------------------------
+# ---- money pools (Phase 8 bookkeeping: program/money.py) ------------------------------------------------------
 def ensure_money(d: Dynasty) -> None:
     """Set up the pools and every rostered player's deal (a new dynasty, or a save from before the money pools)."""
-    from engine import money
+    from program import money
     from config import phase8
     if phase8.on("money") and getattr(d.league, "money", None) is None:
         money.setup(d.cfg, d.league, d.seed, d.year)
@@ -1503,7 +1503,7 @@ def money_records(d: Dynasty) -> dict:
 def budget_json(d: Dynasty, tid: int | None = None) -> dict:
     """A program's budget (the Budget screen): its pools, what is committed and free, and each player's deal; with
     the median of its tier for comparison. Bookkeeping only until Phase 9 offers."""
-    from engine import money
+    from program import money
     ensure_money(d)
     t = d.team if tid is None else d.league.teams[tid]
     j = money.team_json(d.league, t.tid)

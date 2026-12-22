@@ -1,4 +1,4 @@
-"""Dynasty money pools (app/dynasty.py budget_json on engine/money.py, Phase 8 bookkeeping).
+"""Dynasty money pools (app/dynasty.py budget_json on program/money.py, Phase 8 bookkeeping).
 
 A new dynasty sets up every program's pools and every rostered player's deal; the Budget screen's data stays inside
 the pools; the next year keeps returners' deals and pays the newcomers; saves keep it; a save from before the money
@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import dynasty as dm       # noqa: E402
 from config import phase2           # noqa: E402
-from engine import money            # noqa: E402
+from program import money           # noqa: E402
 
 TID = 120
 
