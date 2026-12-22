@@ -102,7 +102,7 @@ def test_board_moves_with_the_season_and_the_program_lists_the_users_players(cli
     assert any(isinstance(r["change"], int) and r["change"] != 0 for r in after["board"]) or [r["pid"] for r in after["board"]] != [r["pid"] for r in before["board"]]
     pr = after["program"]
     assert all(r["mine"] and r["tid"] == TID and r["round_range"] for r in pr["players"])
-    assert pr["history"] == [] and "carry over" in pr["history_note"]
+    assert pr["history"] == [] and "drafted" in pr["history_note"]
     assert after["live"]["enabled"] is False and "Phase 9" in after["live"]["text"]
     assert "every D1 player" in after["banner"]
 

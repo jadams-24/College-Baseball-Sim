@@ -28,9 +28,10 @@
   }
   function setScreen(name) { D.screen = name; render(); }
   // the top bar's tabs group the screens: Hub (and the year in review), Roster (roster, stats), Schedule (schedule, standings, postseason)
-  const GROUPS = { hub: ["hub"], roster: ["roster", "stats", "budget"], schedule: ["schedule", "standings", "postseason"], lineup: ["lineup"], draft: ["prospects", "mock", "program"] };
+  const GROUPS = { hub: ["hub"], roster: ["roster", "stats", "budget"], schedule: ["schedule", "standings", "postseason"], lineup: ["lineup"], draft: ["prospects", "mock", "program"], history: ["history", "awards", "records", "alumni"] };
   const LABEL = { hub: "Hub", roster: "Roster", stats: "Stats", schedule: "Schedule", standings: "Standings", postseason: "Postseason", summary: "Year in review", lineup: "Lineup", budget: "Budget",
-                  prospects: "Top 100 prospects", mock: "Mock draft", program: "Your program" };
+                  prospects: "Top 100 prospects", mock: "Mock draft", program: "Your program",
+                  history: "Year by year", awards: "Awards", records: "Record books", alumni: "Former players" };
   function tabOf(screen) { for (const [tab, scs] of Object.entries(GROUPS)) if (scs.includes(screen)) return tab; return "hub"; }
   function renderSubnav() {
     const tab = tabOf(D.screen), screens = GROUPS[tab].slice();
@@ -82,22 +83,62 @@
       panel.fail(e.message || String(e), () => busy(() => simTo(target)));
       return;
     }
-    D.hub.running = true; D.panel = panel; render();
+    D.hub.running = true; D.panel = panel; D.simReq = { target, pause_mine: !!pause.myGames, stops, tries: 0 }; render();
     pollProgress();
+  }
+  // a long sim saves itself on the server every couple of minutes; the page keeps a copy, so a restarted server costs
+  // minutes of the sim. The sim then goes on from the last save by itself.
+  async function mirrorCheckpoint(at) {
+    if (!at || D.ckpt === at || D.ckptBusy) return;
+    D.ckptBusy = true;
+    try { const c = await raw(`/api/dynasties/${D.id}/checkpoint`); await window.cbsMirror.put(D.id, c.save, c.meta); D.ckpt = at; } catch (e) { /* the next one */ }
+    finally { D.ckptBusy = false; }
+  }
+  // one recovery at a time: two pollers that both see the restart share it (two loads would run two sims)
+  function resumeSim() {
+    if (!D.resuming) D.resuming = doResume().finally(() => { D.resuming = null; });
+    return D.resuming;
+  }
+  async function doResume() {
+    const q = D.simReq;
+    if (!q || q.tries >= 5) return false;
+    q.tries += 1;
+    try { await raw(`/api/dynasties/${D.id}`); }
+    catch (e) {
+      if (e.status !== 404) return false;
+      const m = (await window.cbsMirror.all()).find((x) => x.id === D.id);          // the server's disk went too: this browser's copy
+      if (!m) return false;
+      const h = await raw("/api/dynasties/load", "POST", { save: m.save });
+      await window.cbsMirror.del(D.id); D.id = h.id; D.hub = h; D.cache = {}; await window.cbsMirror.put(h.id, m.save, m.meta);
+    }
+    await raw(`/api/dynasties/${D.id}/sim`, "POST", { target: q.target, pause_mine: q.pause_mine, stops: q.stops });
+    toast("The server restarted. The sim is going on from its last save.");
+    return true;
   }
   function pollProgress() {
     clearTimeout(D.poll);
     LD.simLock(true);
     if (!D.panel) D.panel = LD.panel({ title: "Simming the D1 world", stop: () => raw(`/api/dynasties/${D.id}/stop`, "POST") });
     let misses = 0;
+    const loop = (D.loop = (D.loop || 0) + 1);
     const tick = async () => {
       let p;
-      try { p = await raw(`/api/dynasties/${D.id}/progress`); misses = 0; }
+      if (loop !== D.loop) return;                            // a newer poll loop took over
+      const id = D.id;
+      try { p = await raw(`/api/dynasties/${id}/progress`); misses = 0; if (loop !== D.loop) return; if (id !== D.id) { D.poll = setTimeout(tick, 1500); return; } }
       catch (e) {
+        if (loop !== D.loop) return;
+        if (id !== D.id) { D.poll = setTimeout(tick, 1500); return; }
+        if (e.status === 404 && D.simReq) { try { if (await resumeSim()) { misses = 0; D.poll = setTimeout(tick, 1500); return; } } catch (err) { /* say so below */ } }
         if (++misses >= 5) { const pn = D.panel; D.panel = null; LD.simLock(false); if (pn) pn.fail("Lost the sim's progress: " + (e.message || e), () => pollProgress()); return; }
         D.poll = setTimeout(tick, 3000); return;
       }
+      if (!p.running && p.known === false && D.simReq) {        // the server restarted in the middle of the sim
+        try { if (await resumeSim()) { D.poll = setTimeout(tick, 1500); return; } } catch (err) { /* fall through to the last save */ }
+        toast("The server restarted and the sim could not go on. This is its last save.");
+      }
       if (p.running) {
+        mirrorCheckpoint(p.checkpoint);
         const bg = p.kind === "background";
         // a simple percent to completion (owner request 2026-11-26): no game counts; outside the regular season the
         // job's size is not known ahead, so the panel shows the working spinner with the stage
@@ -109,7 +150,7 @@
         if (D.panel) { if (bg) D.panel.o.stop = null; D.panel.update(has ? { done: p.pct, total: 100, text } : { text }); }
         D.poll = setTimeout(tick, 1500);
       } else {
-        const pn = D.panel; D.panel = null;
+        const pn = D.panel; D.panel = null; D.simReq = null;
         LD.simLock(false);
         if (p.error) { if (pn) pn.fail("The sim stopped: " + p.error, null); else toast("The sim stopped: " + p.error); }
         else if (pn) pn.done();
@@ -167,9 +208,9 @@
     topbar("dyn");
     renderSubnav();
     const fn = { hub: renderHub, schedule: renderSchedule, standings: renderStandings, stats: renderStats, roster: renderRoster, lineup: renderLineup, postseason: renderPostseason, summary: renderSummary, budget: renderBudget,
-                 prospects: renderProspects, mock: renderMock, program: renderProgram }[D.screen] || renderHub;
+                 prospects: renderProspects, mock: renderMock, program: renderProgram, history: renderHistory, awards: renderAwards, records: renderRecords, alumni: renderAlumni }[D.screen] || renderHub;
     const cached = { schedule: false, standings: !!D.cache.standings, stats: !!D.cache.stats, roster: !!D.cache.roster, lineup: !!D.cache.lineup, budget: !!D.cache.budget, postseason: false, summary: false, hub: true,
-                     prospects: !!D.cache.draft, mock: !!D.cache.draft, program: !!D.cache.draft }[D.screen];
+                     prospects: !!D.cache.draft, mock: !!D.cache.draft, program: !!D.cache.draft, history: !!D.cache.history, awards: !!D.cache.history, records: !!D.cache.records, alumni: !!D.cache.history }[D.screen];
     if (!cached) $("#dyn-main").innerHTML = LD.skeletonPanel(LABEL[D.screen] || "", D.screen === "standings" ? 12 : 14, D.screen === "roster" || D.screen === "stats" ? 8 : 5);
     const run = D.screen;
     Promise.resolve().then(fn).catch((e) => {
@@ -457,6 +498,25 @@
   // ---- the Lineup tab (owner request 2026-11-26): the preferred starting nine in batting order. Used when the AI
   // plays the user's games (Sim game, longer sims) and prefilled on the manager screen. Click two players to swap
   // them (order or bench), or move a batter up and down; every change saves. ----
+  // ---- the rotation (2026-12-22): the weekend starters in order and the midweek starters, any pitcher on the staff ----
+  function rotationPanel(ro) {
+    const by = Object.fromEntries(ro.pitchers.map((p) => [p.pid, p])), keys = ["stuff", "control", "movement", "stamina"];
+    const slots = [["weekend", 0, "Friday"], ["weekend", 1, "Saturday"], ["weekend", 2, "Sunday"]].concat(ro.midweek.map((_, i) => ["midweek", i, i ? "Midweek 2" : "Midweek 1"]));
+    const cell = (k, v) => (v == null ? '<span class="muted">–</span>' : badge(k, v).replace(/<span class="k">.*?<\/span>/, ""));
+    const opts = (pid) => ro.pitchers.map((p) => `<option value="${p.pid}" ${p.pid === pid ? "selected" : ""}>${esc(p.name)} · ${esc(p.role)} · ${p.ratings.stuff}/${p.ratings.control}/${p.ratings.movement}, stamina ${p.ratings.stamina}</option>`).join("");
+    return `<div class="panel" id="rotation"><div class="hdr">Pitching rotation <span class="sub">${ro.custom ? "your rotation" : "the staff's order"} · options show Stuff/Control/Movement</span></div>
+      <div class="body tight scroll-x"><table class="tbl"><tr><th>Start</th><th>Pitcher</th><th>T</th><th>Yr</th>${keys.map((k) => `<th class="ctr">${V.RATING[k][0]}</th>`).join("")}<th class="num">W-L</th><th class="num">ERA</th><th class="num">IP</th></tr>${slots.map(([g, i, l]) => { const p = by[ro[g][i]]; return `<tr><td><b>${l}</b></td><td><select data-rot="${g}:${i}" aria-label="${l} starter" ${ro.locked ? "disabled" : ""}>${opts(p.pid)}</select></td><td class="muted">${esc((p.hand || "").split("/").pop())}</td><td class="muted">${p.year}</td>${keys.map((k) => `<td class="ctr">${cell(k, p.ratings[k])}</td>`).join("")}<td class="num">${p.stats.w}-${p.stats.l}</td><td class="num">${p.stats.g ? p.stats.era.toFixed(2) : "–"}</td><td class="num">${p.stats.ip}</td></tr>`; }).join("")}</table></div>
+      <div class="body muted">${ro.locked ? "Finish your open game to change the rotation. " : ""}Picking a pitcher who already has a start swaps the two; a reliever you move up trades jobs with the starter he replaces. Your weekend starters go in this order from your next series. Midweek, your first choice usually starts and the staff rests tired arms. In the postseason the staff picks by rest, and you can always choose when you play the game yourself.${ro.custom && !ro.locked ? ' <button class="btn-ghost" id="rot-reset">Give the rotation back to the staff</button>' : ""}</div></div>`;
+  }
+  function bindRotation(ro) {
+    const save = (body) => busy(async () => { const y = window.scrollY; D.cache.lineup = await raw(`/api/dynasties/${D.id}/rotation`, "POST", body); D.cache.roster = null; await renderLineup(); window.scrollTo(0, y); });
+    $$("#rotation [data-rot]").forEach((s) => s.addEventListener("change", () => {
+      const [g, i] = s.dataset.rot.split(":"), next = { weekend: ro.weekend.slice(), midweek: ro.midweek.slice() }, pid = +s.value, was = next[g][+i];
+      ["weekend", "midweek"].forEach((k) => { const j = next[k].indexOf(pid); if (j >= 0) next[k][j] = was; });
+      next[g][+i] = pid; save(next);
+    }));
+    const b = $("#rot-reset"); if (b) b.addEventListener("click", () => save({ weekend: null, midweek: null }));
+  }
   const LU = { sel: null };
   async function saveLineup(pids) {
     const r = await raw(`/api/dynasties/${D.id}/lineup`, "POST", { pids });
@@ -493,7 +553,8 @@
         <div class="body lu-note"><span class="pill ${r.custom ? "accent" : "plain"}">${r.custom ? "Your lineup" : "Coach's lineup"}</span> ${posNote}<span class="muted">${LU.sel != null ? `Now click the player to swap with ${esc(by[LU.sel].name)}.` : "Click a player, then another player (in the order or on the bench) to swap them."}</span>${r.custom ? '<button class="btn-ghost" id="lu-reset">Give the lineup back to the coach</button>' : ""}</div>
         <div class="body tight scroll-x"><table class="tbl lu"><tr><th class="num">#</th>${head}<th></th></tr>${order}</table></div></div>
       <div class="panel"><div class="hdr">Bench <span class="sub">${r.batters.length - 9} batters</span></div><div class="body tight scroll-x"><table class="tbl lu"><tr>${head}</tr>${bench}</table></div>
-        <div class="body muted">Your lineup starts every game the AI plays for you (Sim game and longer sims) and is prefilled when you play on the manager screen, where you can still change it for that game.</div></div></div>`;
+        <div class="body muted">Your lineup starts every game the AI plays for you (Sim game and longer sims) and is prefilled when you play on the manager screen, where you can still change it for that game.</div></div></div>${r.rotation ? rotationPanel(r.rotation) : ""}`;
+    if (r.rotation) bindRotation(r.rotation);
     const swap = (a, b) => {
       const l = r.lineup.slice(), ia = l.indexOf(a), ib = l.indexOf(b);
       if (ia < 0 && ib < 0) { LU.sel = b; return renderLineup(); }           // two bench players: the second becomes the selection
@@ -600,8 +661,58 @@
     const mine = pr.players.length ? `<table class="tbl board"><tr><th class="num">#</th><th>Player</th><th>Key ratings</th><th>Season</th><th>Projected round</th></tr>${pr.players.map((r) => `<tr><td class="num">${r.rank}</td><td class="nm">${nameCell(r)}</td><td class="kr">${r.key_ratings.map(([k, v]) => rb(k, v)).join("")}</td><td class="mono line">${lineCell(r)}</td><td>${esc(r.round_range)}</td></tr>`).join("")}</table>` : `<div class="muted">None of your players is in the Top 100 this week.</div>`;
     $("#dyn-main").innerHTML = `${draftBanner(j)}<div class="hub-grid"><div class="col">
       <div class="panel"><div class="hdr">Your players in the Top 100 <span class="sub">week ${j.week} · projected round range from the board rank</span></div><div class="body tight scroll-x">${mine}</div></div>
-      <div class="panel"><div class="hdr">Draft history</div><div class="body muted">${esc(pr.history_note)}</div></div></div>
+      <div class="panel"><div class="hdr">Draft history <span class="sub">your players who signed</span></div>${pr.history.length ? `<div class="body tight"><table class="tbl"><tr><th class="num">Year</th><th>Player</th><th>Pos</th><th>Class</th><th class="num">Round</th></tr>${pr.history.map((x) => `<tr><td class="num">${x.year}</td><td class="nm">${esc(x.name)}</td><td>${esc(x.pos)}</td><td>${esc(x.class)}</td><td class="num">${x.round}</td></tr>`).join("")}</table></div>` : `<div class="body muted">${esc(pr.history_note)}</div>`}</div></div>
       <div class="col side"><div class="panel tile locked"><div class="hdr">Draft day</div><div class="body muted">${esc(j.live.text)}</div></div></div></div>`;
+  }
+
+  // ---- the History tab (2026-12-22, app/history.py): the program year by year, awards, the record books, former players ----
+  const who = (x) => (x ? `${x.pid != null && D.hub.year === x._year ? `<a class="plink" data-pid="${x.pid}">${esc(x.name)}</a>` : `<b>${esc(x.name)}</b>`} <span class="muted">${esc(x.pos)} · ${esc(x.year)}</span> <a class="tlink muted" data-tid="${x.tid}">${esc(x.team)}</a> <span class="mono muted">${esc(x.line)}</span>` : '<span class="muted">–</span>');
+  function awardsPanel(a, open) {
+    if (!a) return "";
+    const live = D.hub.year === a.year;
+    const w = (x) => who(x ? Object.assign({ _year: live ? a.year : null }, x) : null), me = (x) => (x && x.me ? "now" : "");
+    const aa = a.all_america.map((x) => `<tr class="${me(x)}"><td>${esc(x.slot)}</td><td class="nm">${w(x)}</td></tr>`).join("");
+    const mineFirst = Object.keys(a.conference).sort((x, y) => (x === a.mine_conf ? -1 : y === a.mine_conf ? 1 : x.localeCompare(y)));
+    const conf = mineFirst.map((c) => { const v = a.conference[c]; return `<tr class="${me(v.hitter) || me(v.pitcher)}"><td class="nm" title="${esc(v.full)}">${esc(c)}</td><td class="nm">${w(v.hitter)}</td><td class="nm">${w(v.pitcher)}</td></tr>`; }).join("");
+    return `<div class="panel"><div class="hdr">Year ${a.year} awards</div><div class="body tight scroll-x"><table class="tbl">
+        <tr class="${me(a.hitter)}"><td>National Hitter of the Year</td><td class="nm">${w(a.hitter)}</td></tr><tr class="${me(a.pitcher)}"><td>National Pitcher of the Year</td><td class="nm">${w(a.pitcher)}</td></tr><tr class="${me(a.freshman)}"><td>National Freshman of the Year</td><td class="nm">${w(a.freshman)}</td></tr></table></div>
+      <details class="body" ${open ? "open" : ""}><summary>All-America team</summary><div class="scroll-x"><table class="tbl">${aa}</table></div></details>
+      <details class="body"><summary>Conference players of the year</summary><div class="scroll-x"><table class="tbl"><tr><th>Conference</th><th>Hitter</th><th>Pitcher</th></tr>${conf}</table></div></details></div>`;
+  }
+  async function historyData() { const v = D.cache.history || (await raw(`/api/dynasties/${D.id}/history`)); D.cache.history = v; return v; }
+  const sinceNote = (j) => (j.since > 1 ? `<div class="banner-note">This dynasty started keeping player histories in Year ${j.since}: players and stats from before then were not saved.</div>` : "");
+  const noYears = `<div class="body muted">Your first finished season lands here when you run the offseason.</div>`;
+  async function renderHistory() {
+    const j = await historyData();
+    const champs = Object.fromEntries((j.seasons || []).map((s) => [s.year, s]));
+    const old = (j.seasons || []).filter((s) => !j.program.some((p) => p.year === s.year)).map((s) => ({ year: s.year, w: s.record[0], l: s.record[1], rpi_rank: s.rpi_rank, reach: s.result, off: null, def: null, overall: null }));
+    const rows = j.program.concat(old).sort((a, b) => b.year - a.year);
+    const rbx = (k, v) => (v == null ? '<span class="muted">–</span>' : badge(k, v).replace(/<span class="k">.*?<\/span>/, ""));
+    const prog = rows.length ? `<table class="tbl"><tr><th class="num">Year</th><th class="num">Record</th><th class="num">RPI</th><th>Postseason</th><th class="num">Off</th><th class="num">Def</th><th class="num">Ovr</th><th>National champion</th></tr>${rows.map((y) => `<tr><td class="num">${y.year}</td><td class="num">${y.w}-${y.l}</td><td class="num">${y.rpi_rank ? "#" + y.rpi_rank : "–"}</td><td>${esc(y.reach || "–")}</td><td class="num">${rbx("off", y.off)}</td><td class="num">${rbx("def", y.def)}</td><td class="num">${y.overall == null ? "–" : y.overall}</td><td class="muted">${esc((champs[y.year] || {}).champion || "–")}</td></tr>`).join("")}</table>` : "";
+    const mv = j.movers;
+    const mt = (l) => `<table class="tbl">${l.map((x) => `<tr class="${x.me ? "now" : ""}"><td class="nm">${chip(x.tid)}<a class="tlink" data-tid="${x.tid}">${esc(x.name)}</a></td><td class="num">${x.overall}</td><td class="num"><span class="${x.change > 0 ? "up" : x.change < 0 ? "down" : "muted"}">${x.change > 0 ? "+" : ""}${x.change}</span></td></tr>`).join("")}</table>`;
+    $("#dyn-main").innerHTML = `${sinceNote(j)}<div class="panel"><div class="hdr">${esc(j.team)} year by year <span class="sub">Off, Def and Ovr are the program's 20–80 strength that season</span></div>${prog ? `<div class="body tight scroll-x">${prog}</div>` : noYears}</div>
+      ${mv ? `<div class="st-grid"><div class="panel"><div class="hdr">On the rise <span class="sub">overall against last year</span></div><div class="body tight">${mt(mv.up)}</div></div><div class="panel"><div class="hdr">On the way down</div><div class="body tight">${mt(mv.down)}</div></div><div class="panel"><div class="hdr">Your program</div><div class="body tight">${mt([mv.mine])}</div><div class="body muted">Programs move every offseason: part of a school's strength lasts, the rest is earned again each year, and last season's results count.</div></div></div>` : ""}`;
+  }
+  async function renderAwards() {
+    const j = await historyData();
+    $("#dyn-main").innerHTML = sinceNote(j) + (j.awards.length ? j.awards.map((a, i) => awardsPanel(a, i === 0)).join("") : `<div class="panel"><div class="hdr">Awards</div><div class="body muted">Awards are given when the season is over.</div></div>`);
+  }
+  const REC = { scope: "season" };
+  async function renderRecords() {
+    const j = D.cache.records || (await raw(`/api/dynasties/${D.id}/records`));
+    D.cache.records = j;
+    const tabs = [["season", `${j.team}: single season`], ["career", `${j.team}: career`], ["national", "National: single season"]];
+    const t = j[REC.scope];
+    const table = (r) => `<div class="panel"><div class="hdr">${esc(r.label)}</div><div class="body tight">${r.rows.length ? `<table class="tbl">${r.rows.map((x, i) => `<tr class="${REC.scope === "national" ? (x.me ? "now" : "") : x.active ? "now" : ""}"><td class="muted">${i + 1}</td><td class="nm">${x.pid != null ? `<a class="plink" data-pid="${x.pid}">${esc(x.name)}</a>` : esc(x.name)}${REC.scope === "national" ? ` <a class="tlink muted" data-tid="${x.tid}">${esc(x.team)}</a>` : ""} <span class="muted">${REC.scope === "career" ? `Years ${esc(x.cls)}` : `Y${x.year} · ${esc(x.cls)}`}</span></td><td class="num"><b>${esc(x.value)}</b></td></tr>`).join("")}</table>` : `<div class="muted">No one yet.</div>`}</div></div>`;
+    $("#dyn-main").innerHTML = `${sinceNote(j)}<div class="tabs" id="rec-tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${k === REC.scope ? "on" : ""}">${esc(l)}</button>`).join("")}</div>
+      <div class="muted rec-note">${REC.scope === "career" ? `Rates need ${esc(j.floors.career)}.` : `Rates need ${esc(j.floors.season)}.`}${REC.scope === "national" ? " The national list adds each season when it is over." : " Highlighted: on your roster now."}</div><div class="st-grid">${j.order.map((k) => table(t[k])).join("")}</div>`;
+    $$("#rec-tabs button").forEach((b) => b.addEventListener("click", () => { REC.scope = b.dataset.t; renderRecords(); }));
+  }
+  async function renderAlumni() {
+    const j = await historyData();
+    const line = (x) => (!x.stats ? '<span class="muted">did not play</span>' : x.side === "bat" ? `${x.stats.pa} PA · ${f3(x.stats.avg)} · ${x.stats.hr} HR · ${x.stats.rbi} RBI` : `${x.stats.w}-${x.stats.l} · ${x.stats.era.toFixed(2)} ERA · ${x.stats.ip} IP · ${x.stats.k} K`);
+    $("#dyn-main").innerHTML = `${sinceNote(j)}<div class="panel"><div class="hdr">Former players <span class="sub">${j.alumni.length} · career lines are with your program</span></div><div class="body tight scroll-x">${j.alumni.length ? `<table class="tbl"><tr><th class="num">Left</th><th>Name</th><th>Pos</th><th>Class</th><th class="num">Seasons</th><th>Career</th><th>Where he went</th><th>Honors</th></tr>${j.alumni.map((x) => `<tr class="${x.round ? "now" : ""}"><td class="num">Y${x.left}</td><td class="nm">${esc(x.name)}</td><td>${esc(x.pos)}</td><td>${esc(x.class)}</td><td class="num">${x.seasons}</td><td class="mono line">${line(x)}</td><td>${esc(x.exit)}</td><td class="muted">${x.honors.map(esc).join("; ") || "–"}</td></tr>`).join("")}</table>` : noYears}</div></div>`;
   }
 
   // ---- the end of a year: the season summary, then the offseason (Phase 8: the turnover into the next year) ----
@@ -645,6 +756,7 @@
         <div class="k">Team leaders</div><div class="leaders">${line("AVG", L.avg, L.avg && L.avg.stats.avg.toFixed(3))}${line("HR", L.hr, L.hr && L.hr.stats.hr)}${line("OPS", L.ops, L.ops && L.ops.stats.ops.toFixed(3))}${line("ERA", L.era, L.era && L.era.stats.era.toFixed(2))}${line("K", L.k, L.k && L.k.stats.k)}</div></div></div>
       ${lvPanel}
       ${campPanel()}
+      ${awardsPanel(s.awards)}
       <div class="panel offseason"><div class="hdr">Offseason <span class="sub">into Year ${s.next_year}</span></div><div class="body">
         ${s.camp ? `<div class="muted">Make your cuts above to start Year ${s.next_year}.</div><div class="row"><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
         : s.can_advance ? `<div class="muted">Running the offseason: every player who stays moves up a class on the five-year clock and develops, the players listed above leave, and newcomers and camp invitees arrive. Then you cut the roster down and the new season starts. Still to come here, in this order: ${s.offseason.map(esc).join(", ")}.</div>
