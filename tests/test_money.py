@@ -1,11 +1,12 @@
-"""Phase 8 money pools (engine/money.py): bookkeeping only. Pools follow their shape by tier, deals never exceed the
+"""Phase 8 money pools (program/money.py): bookkeeping only. Pools follow their shape by tier, deals never exceed the
 pools, the opt-outs stay at the old limit with no revenue share, deals are reproducible, and setting up or running
 the money changes no player, roster or order (games cannot change: nothing in the engine reads it)."""
 import numpy as np
 import pytest
 
 from config import phase2, phase8
-from engine import money, roster
+from engine import roster
+from program import money
 from engine.league import build_league
 
 
