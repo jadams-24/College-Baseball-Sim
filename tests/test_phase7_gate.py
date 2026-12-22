@@ -41,8 +41,9 @@ def test_committed_report_agrees(status) -> None:
 
 
 @pytest.mark.parametrize("group", list(GROUPS))
-def test_phase7_gate(status: dict, group: str) -> None:
+def test_phase7_gate(gate_run: dict, status: dict, group: str) -> None:
     rows = {k: v for k, v in status.items() if GROUPS[group](k) and v is not None}
     assert rows, f"no gate rows for {group}"
     failed = sorted(k for k, v in rows.items() if not v)
-    assert not failed, f"{group}: outside tolerance: {failed} (see reports/phase7.md)"
+    rows7 = "\n".join(x for x in gate_run["phase7_text"].splitlines() if x.startswith("|") and "fail" in x.lower())      # this run's own values
+    assert not failed, f"{group}: outside tolerance: {failed} (see reports/phase7.md)\n{rows7}"

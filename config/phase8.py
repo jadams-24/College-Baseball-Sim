@@ -4,8 +4,12 @@ GUESSES.md.
 """
 from __future__ import annotations
 
-FEATURES = {"classes": True,              # every player carries a class year on the five-year clock (engine.roster)
-            "individual_bench": True}     # bench batters draw their own Contact, Gap and Power (below)
+FEATURES = {"classes": True,
+            "individual_bench": True,     # bench batters draw their own Contact, Gap and Power (below)
+            "development": True,
+            "camp": True,
+            "draft": True,
+            "money": True}              # program.money: the money pools (bookkeeping only); classes: every player carries a class year on the five-year clock (engine.roster)
 
 
 def on(feature: str) -> bool:
@@ -99,10 +103,14 @@ def role_bucket(group: str, order: int) -> str:
 # The label shown for why a player is leaving. Display only: the departure itself is the stay rate above. The draft
 # and the portal get their own mechanisms in the next steps (plans/phase8_retention_2026-11-26.md).
 # GUESS: a most-used junior leaving is a draft departure; a little-used underclassman leaves for playing time.
-def reason(year: str, bucket: str) -> str:
+ONE_HALF = 0.5              # the midpoint of a rank, for a percentile
+
+
+def reason(year: str, bucket: str, drafted=None) -> str:
+    """`drafted` False: the draft has run and did not take him, so he is not a draft departure."""
     if year == "5th":
         return "Eligibility"
-    if year == "Jr" and bucket == "t3":
+    if year == "Jr" and bucket == "t3" and drafted is None:
         return "MLB Draft"
     if year == "Sr":
         return "Graduation"
@@ -142,3 +150,142 @@ def individual_bench(talent: dict) -> dict:
         g["bench"]["sd_ind_logit_fitted"] = g["bench"]["sd_ind_logit"]
         g["bench"]["sd_ind_logit"] = g["regular"]["sd_ind_logit"]
     return out
+# ---- development: how a returning player changes from one season to the next (engine.roster develop) ------------
+# Mean change by class and rate, logit scale: benchmarks_phase8_11.json development_2022_2026_wmt aging_by_class
+# (the same players in consecutive seasons, both over the floor) less the regression-to-the-mean part that
+# survivor selection puts into the measured change (survivor_bias rtm_bias_logit; PHASE8_NOTES section 8). The
+# yardstick's curves stay uncorrected (owner request); the engine needs the change in true talent, so it subtracts.
+# The class is the season just played: "Fr" is the change from the freshman to the sophomore season. The senior
+# rows (83 batters, 71 pitchers) are the fifth-year change and are noisy.
+DEV_RATES = {"batter": {"K": "k_pct", "BB": "bb_pct", "HR": "hr_pct", "BABIP": "babip"},
+             "pitcher": {"K": "k_pct", "BB": "bb_pct", "HR": "hr_pct"}}
+# Not developed, no data by player: the extra-base share (Gap), HBP, pitchers' BABIP and XBH components, Hold.
+# GUESS: zero change.
+# Glove, Arm, Stamina and Speed (owner decision 2026-11-27: glove improves, speed slightly, stamina and arm improve).
+# No player-level data: mean gain in rating points after a season in each class.  GUESS, every number.
+DEV_TOOLS = {"glove":   {"Fr": 2.0, "So": 1.5, "Jr": 1.0, "Sr": 0.5},
+             "arm":     {"Fr": 1.5, "So": 1.0, "Jr": 0.5, "Sr": 0.0},
+             "stamina": {"Fr": 2.0, "So": 1.5, "Jr": 1.0, "Sr": 0.5},
+             "speed":   {"Fr": 0.5, "So": 0.5, "Jr": 0.0, "Sr": 0.0}}
+DEV_TOOL_SPREAD = {"glove": 1.0, "arm": 1.0, "stamina": 1.0, "speed": 0.3}     # GUESS: each tool's individual part, as a share of DEV_SD_POINTS
+DEV_SD_POINTS = {"potential": 1.0,    # GUESS: SD across players of a player's own yearly gain beyond his class's, rating points a year, fixed for his career (his potential)
+                 "year": 1.5}         # GUESS: SD of one offseason's noise around it, rating points
+POTENTIAL_BAND = 4                    # display: a potential rating is shown as a range of +- this many points (fog; scouting narrows it in Phase 9)
+_DEV = None
+
+
+def development() -> dict:
+    """mean[role][class][rate] = mean change in true talent (logit) after a season in that class, role "batter" or
+    "pitcher", rates of config.phase2.RATES (0 where DEV_RATES has none)."""
+    global _DEV
+    if _DEV is None:
+        import json
+        d = json.loads(YARDSTICK.read_text())["development_2022_2026_wmt"]
+        from config.phase2 import RATES
+        mean = {}
+        for role, m in DEV_RATES.items():
+            mean[role] = {}
+            for c in CLASSES[:-1]:
+                mean[role][c] = {r: (float(d["aging_by_class"][role][c][m[r]]["delta_mean"]) - float(d["survivor_bias"][role][c][m[r]]["rtm_bias_logit"])) if r in m else 0.0 for r in RATES}
+        _DEV = {"mean": mean}
+    return _DEV
+
+
+# ---- camp and cuts: more players than roster spots (engine.roster cut_roster) ----------------------------------
+# Owner decision 2026-11-26: rosters deeper than the players who appear, so cuts bind (keep the raw freshman or the
+# polished senior). Each offseason a program brings in more players than it has openings; the extras compete in camp
+# and the roster is cut back to the size the engine plays with before the season.
+# GUESS, both: real fall rosters run about 40 to 45 against the 34-man limit, with no count by side in the repository.
+CAMP_EXTRA = {"bat": 3, "pit": 3}
+# AI programs cut the lowest current value among bench batters, relievers and the camp extras (never a regular or a
+# starter), value as engine.league ranks them.  GUESS: they ignore potential.
+
+
+# ---- the MLB draft (engine.roster run_draft) --------------------------------------------------------------------
+# benchmarks_phase8_11.json mlb_draft_2021_2026 (MLB's feed, tools/fetch_mlb_draft.py). Each June the D1 picks are
+# taken class by class: the number of each class is the feed's mean (2021-2026, fifth-years and graduates together),
+# and within a class the picks are the best players by pro value with scouting noise. The tier split, the picks per
+# program and the programs with a pick are then outcomes to check, not inputs.
+DRAFT_CLASS = {"So": "SO", "Jr": "JR", "Sr": "SR", "5th": ("5S", "GR")}
+DRAFT_BANDS = (("R1+", (1, 1)), ("R2-5", (2, 5)), ("R6-10", (6, 10)), ("R11-20", (11, 20)))
+# Pro value: the hitting value engine.league ranks lineups by (batters) or K - BB - HR talent (pitchers), each as a
+# percentile within its side so the two sides are drafted in proportion to their numbers.  GUESS: no positional or
+# tools premium, and equal standing of hitters and pitchers (the feed's position field is not in the repository).
+DRAFT_NOISE_SD = 0.35       # GUESS: scouting noise on the pro value, in SDs of the value's normal score
+# Signing (the sign-or-return decision). College seniors and fifth-years have no leverage and sign. Unsigned picks
+# are 39 to 53 a year in the feed's proxy, most of them high-school picks in rounds 11-20 (137 of 295 there, 5 of 511
+# in rounds 1-10); what is left for college players is on the order of 15 to 25 a year, nearly all underclassmen
+# taken late.  GUESS (grade D): the split below reproduces that order of magnitude.
+DRAFT_SIGN = {"Sr": {"R1+": 1.0, "R2-5": 1.0, "R6-10": 1.0, "R11-20": 1.0},
+              "5th": {"R1+": 1.0, "R2-5": 1.0, "R6-10": 1.0, "R11-20": 1.0},
+              "Jr": {"R1+": 1.0, "R2-5": 0.99, "R6-10": 0.98, "R11-20": 0.85},
+              "So": {"R1+": 1.0, "R2-5": 0.97, "R6-10": 0.95, "R11-20": 0.70}}
+_DRAFT = None
+
+
+def draft() -> dict:
+    """by_class[class] = D1 picks a year of that class; bands = [(band, (first round, last round), share of the D1
+    picks)] from the pooled 2021-2025 picks by band."""
+    global _DRAFT
+    if _DRAFT is None:
+        import json
+        d = json.loads(YARDSTICK.read_text())["mlb_draft_2021_2026"]
+        by = d["college_drafted"]["d1_by_class"]
+        years = [y for y in by if y.isdigit()]
+        tags = lambda c: DRAFT_CLASS[c] if isinstance(DRAFT_CLASS[c], tuple) else (DRAFT_CLASS[c],)
+        by_class = {c: sum(by[y][t] for y in years for t in tags(c)) / len(years) for c in DRAFT_CLASS}
+        pooled = d["pooled_2021_2025_by_band"]
+        tot = sum(pooled[b]["d1"] for b, _ in DRAFT_BANDS)
+        _DRAFT = {"by_class": by_class, "bands": [(b, r, pooled[b]["d1"] / tot) for b, r in DRAFT_BANDS]}
+    return _DRAFT
+
+
+# ---- money pools (program.money): bookkeeping only, owner decision 2026-11-26 (plan decision 4) -----------------
+# Three pools per program, the spec's Section 6: scholarship aid, a revenue-share allocation, the NIL collective.
+# Nothing in the engine or any gated row reads them; no offers until Phase 9. Sources: data/phase8_11/manual_entries.json
+# program_money_public_2025_26 (PHASE8_NOTES sections 9-10, Money pools), EADA baseball expenses in
+# data/schools/report_cards.csv, IPEDS HD2024 CONTROL (public or private).
+# Cost of attendance, 2025-26, national averages (College Board, Trends in College Pricing and Student Aid 2025, Figure
+# CP-1: public four-year in-state 30,990, out-of-state 50,920, private nonprofit four-year 65,470). Grade B: national
+# averages, not each school's (IPEDS IC_AY per school is the replacement; not fetchable from this sandbox).
+COA = {"public_in": 30990, "public_out": 50920, "private": 65470}
+IN_STATE_DEFAULT = 0.4       # GUESS: in-state share for a state with no 2025 roster row (the tiers run 39 to 45%)
+COA_GROWTH = 0.03            # GUESS: a year's rise in the published budget (2025 report: just under 3% nominal at publics)
+OLD_LIMIT = 11.7             # the pre-House scholarship limit: opt-outs stay at it; aid above it counts against the cap (16.13.1.5)
+AID_OVER_LIMIT_CAP = 2500000 # ... up to this much (16.13.1.5; manual_entries scholarships_after_11_7, A)
+REV_CAP = {1: 21580000}      # the athletics-wide revenue-share cap, 2026-27 (collegesportscommission.org, A): context only
+REV_CAP_GROWTH = 0.04        # +4% expected in 2027-28 (B), then recalculated every three years; held at 4% (GUESS)
+# Opt-outs: 54 D1 baseball programs not opted in to revenue sharing (Sportico via baseballcollegian.com, 2026-03-18, B),
+# counted by conference. Which members: the conference's lowest EADA baseball budgets.  GUESS (who); counts B.
+# Big Sky has no baseball here; the source's 5 "others" are not identified and are left opted in.
+OPT_OUTS = {"Ivy League": 8, "Patriot": 10, "NEC": 8, "ASUN": 5, "Big South": 4, "MAAC": 3, "Southland": 2,
+            "SoCon": 2, "America East": 2}
+# Scholarship equivalents by the school's EADA baseball budget percentile within its tier, p: lo + slope x p, capped at
+# the 34-man ceiling. Shape from the source (D): full funding at a minority of P4 programs, 20-30 at most of the rest
+# of P4, 11.7 or less at most mid and low programs.  GUESS: the lines, every number.
+SCHOLARSHIP_EQ = {"p4": (20.0, 18.7), "mid": (8.0, 7.4), "low": (5.0, 6.7)}
+ROSTER_CEILING = 34
+# Revenue share, dollars a year, by the same percentile: P4 max x p^1.5 (median about 390K: Texas Tech's 389,500 in
+# 2025-26 and LSU's 1.08M plan for 2026-27 bracket it; "P4 median under $500K"); mid only above its median, up to
+# MID_MAX; low zero ("mostly zero").  GUESS (grade D), every number.
+REV_SHARE = {"p4": 1100000, "mid": 150000, "low": 0}
+REV_SHARE_POWER = 1.5
+# The NIL collective's yearly capacity (not the school's money; outside the cap): a tier base times
+# NIL_SPREAD[0] + NIL_SPREAD[1] x q, q the mean of the school's Brand Exposure and Facilities scores as percentiles
+# within its tier. No baseball payroll is public (manual_entries nil_baseball: anecdotes only, a mid-major ace's
+# $400K transfer offer; SportsGrid valuations $125K-$850K).  GUESS (grade D), every number.
+NIL_BASE = {"p4": 1000000, "mid": 200000, "low": 40000}
+NIL_SPREAD = (0.4, 1.2)
+# Winning moves both school-side pools from year to year: target x (1 + WIN_SLOPE x (win pct - .5)) x the postseason
+# bonus, and each year's pool moves SMOOTH of the way to its target.  GUESS, every number.
+WIN_SLOPE = {"nil": 0.8, "rev": 0.3}
+POST_BONUS = {"nil": {"omaha": 1.25, "super": 1.10, "regional": 1.05}, "rev": {"omaha": 1.08, "super": 1.04, "regional": 1.02}}
+SMOOTH = 0.3
+# Allocation to players (the AI's and, until Phase 9 offers, the user's): players are ordered by pro value (engine.roster
+# run_draft's percentile within his side) and weighted by z, the normal score of his rank on his own roster (the best
+# of 35 about +2.2).  GUESS: the weights and counts (the best player takes about 30% of the NIL commitments).
+SCH_WEIGHT = 0.8             # scholarship % proportional to exp(SCH_WEIGHT x z), at most 100%, in steps of SCH_STEP
+SCH_STEP = 0.05
+REV_TOP, REV_WEIGHT = 8, 1.0 # revenue share to the best REV_TOP players, proportional to exp(REV_WEIGHT x z)
+NIL_TOP, NIL_WEIGHT = 10, 1.2  # NIL commitments to the best NIL_TOP players, proportional to exp(NIL_WEIGHT x z)
+NIL_COMMIT = 0.8             # share of the collective's capacity committed to players; the rest is its reserve

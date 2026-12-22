@@ -18,5 +18,5 @@ def gate_run() -> dict:
     from run_phase2 import REPORT_SEASONS, REPORT_SEED
     from run_phase5 import reports, run
     agg2, agg4, agg5, agg6, agg7, agg3, seeds = run(REPORT_SEASONS, REPORT_SEED, workers=min(4, os.cpu_count() or 1))
-    (_, st2), (_, st4), (_, st5), (_, st6), (_, st7), (_, st3) = reports(agg2, agg4, agg5, agg6, agg7, agg3, seeds)
-    return {"phase2": st2, "phase4": st4, "phase5": st5, "phase6": st6, "phase7": st7, "phase3": st3}
+    (_, st2), (_, st4), (_, st5), (_, st6), (text7, st7), (_, st3) = reports(agg2, agg4, agg5, agg6, agg7, agg3, seeds)
+    return {"phase2": st2, "phase4": st4, "phase5": st5, "phase6": st6, "phase7": st7, "phase3": st3, "phase7_text": text7}
