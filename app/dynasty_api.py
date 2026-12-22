@@ -320,7 +320,7 @@ def sim(did: str, body: SimIn):
 
     def progress(dd):
         job["played"] = len(dd.reg_games) + len(dd.post_calls); job["stage"] = dd.stage; job["date"] = dd.date_now()
-        # the end of a day or between two postseason games: nothing is half-played, so a long sim saves itself here
+        # between two games nothing is half-played: a sim resumed from here plays on exactly (tests/test_app_history.py)
         t0 = time.time()
         if t0 - mark["at"] >= max(CHECKPOINT_SECONDS, CHECKPOINT_SHARE * mark["cost"]):
             try:
@@ -391,7 +391,7 @@ def progress(did: str):
            "checkpoint": j.get("checkpoint"), "known": did in _store.jobs,      # not known: this server has restarted since the sim began
            "stoppable": bool(j.get("running")) and j.get("kind") == "sim", "stopping": bool(getattr(d, "stop_requested", False) or j.get("cancel")),
            "pct": _pct(j)}
-    if not out["running"]:
+    if not out["running"] and d.tid is not None:              # no hub before a team is picked
         out["hub"] = _hub(did, d)
     return out
 

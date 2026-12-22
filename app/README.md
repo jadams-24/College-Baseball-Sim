@@ -68,7 +68,7 @@ its tokens and primitives, so the look changes in that one file:
   where they went. The player page shows the career. Bookkeeping only; a dynasty from before it starts remembering with the current season.
 - The rotation (2026-12-22, under the Lineup tab): the user orders his weekend and midweek starters from his whole staff; the pitchers
   trade roles (`engine.roster.set_rotation`) and his weekend starters go in that order. No order: the AI's own plan, unchanged.
-- Long sims save themselves (every two minutes, at the end of a day; at most 1/20 of the sim's time) and the page mirrors the save, so a
+- Long sims save themselves (every two minutes, between two games; at most 1/20 of the sim's time) and the page mirrors the save, so a
   server restart, even one that loses its disk, goes on from the last save by itself (`/checkpoint`, `resumeSim` in `dynasty.js`).
 - The Lineup tab (between Schedule and Recruiting): the batting order and the bench side by side; click two
   players to swap, Up and Down to reorder; every change saves (`/api/dynasties/{id}/lineup`).

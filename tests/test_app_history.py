@@ -90,12 +90,30 @@ def test_the_users_rotation_starts_in_order():
     assert not d.rotation and len(d.team.weekend_sp) == 3
 
 
+def test_a_sim_resumed_from_a_mid_day_save_plays_on_exactly():
+    cfg = phase2.load()
+    a = dm.Dynasty(cfg, 7, "t")
+    a.start(TID)
+    n, saves = [0], []
+
+    def progress(d):
+        n[0] += 1
+        if n[0] in (3, 150):
+            saves.append(dm.save_bytes(d))
+    a.advance("week", False, progress)
+    for blob in saves:
+        d = dm.load_bytes(cfg, blob)
+        assert 0 < len(d.reg_games) < len(a.reg_games)
+        d.advance("week", False)
+        assert d.reg_games == a.reg_games and d.bstats == a.bstats and d.pstats == a.pstats and d.today == a.today
+
+
 def test_a_long_sim_saves_itself(monkeypatch, tmp_path):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     from app import dynasty_api
     monkeypatch.setattr(dynasty_api, "SAVE_DIR", tmp_path)
-    monkeypatch.setattr(dynasty_api, "CHECKPOINT_SECONDS", 0)
+    monkeypatch.setattr(dynasty_api, "CHECKPOINT_SECONDS", 4)
     monkeypatch.setattr(dynasty_api, "CHECKPOINT_SHARE", 0)
     from app.api import app
     with TestClient(app) as c:
