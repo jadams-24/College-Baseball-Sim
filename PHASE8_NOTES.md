@@ -347,6 +347,11 @@ The two rates were fitted on a win-pct model of the engine's own seasons (logit 
 term sized to reproduce the engine's flat .73), then measured in full dynasties: `scripts/check_programs.py` (with the app),
 `reports/programs.md`.
 
+Two dynasties of 12 years (seeds 101 and 303, the AI making every choice), real against sim: win pct correlation .59 / .60 at one year,
+.52 / .47 at two, .46 / .44, .40 / .40, .42 / .39, .41 / .38, .41 / .39 and .37 / .38 at eight. Programs whose two-year average rose .150
+in seven years 12% / 12%, fell 10% / 13%. Ten different champions in 12 years in each, at most two titles for one school. Runs, HR, BA,
+K%, BB% and ERA hold from year 1 to year 12 (R/G 6.77 to 6.85, ERA 6.16 to 6.25), and so does the spread of team strength (.527 to .542).
+
 Players: a returner makes up half the gap between the level he came on (`Player.lvl`) and the new one; the newcomers carry the rest,
 weighted by role usage. A returning reliever clearly better than the last weekend starter takes his job (one a year, about 85 teams).
 
