@@ -9,7 +9,7 @@ conference tournaments won by the regular-season champion; the NCAA's same-confe
 Phase 1, 2, 4, 5 and 6 gate on the same run. The field, RPI distribution and tier win% spreads are benchmarked on
 2025-2026 (the current conference map) with season-to-season variation in the tolerance. Reported, not gated:
 the scheduled-games distribution, P4 vs mid margins, the RPI of the teams ranked 32 and 64 (watch item "offense
-extremes compressed", 2026-10-05 and 2026-10-07), the champion's tier and the watch-item re-checks. Never xfail or widen
+extremes compressed", 2026-10-05 and 2026-10-07), P4's win% spread (watch item, owner decision 2026-12-22), the champion's tier and the watch-item re-checks. Never xfail or widen
 these.
 """
 from __future__ import annotations
