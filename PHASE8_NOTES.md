@@ -331,3 +331,36 @@ in-state flag) has its own keyed stream: setting it up and running it leaves eve
 First draw (seed 7), median P4 / mid / low: equivalents 29 / 12 / 8; scholarship dollars 1.37M / 537K / 421K;
 revenue share 389K / 0 / 0; NIL capacity 972K / 193K / 38K. Every number past the cost of attendance and the rules
 is GUESS (GUESSES.md). Not yet: offers, asking prices, raises, NIL that falls through, AI budget choices (Phase 9).
+
+## Programs that move (2026-12-22, Install 8B)
+
+Until now a team's (o, d) was drawn once and every newcomer was drawn around it, so win pct correlated about .73 between any two seasons
+of a dynasty, one year apart or ten. The scoreboards say .59 one year apart falling to about .40 after four and .37 at eight (282 schools in
+all seven of 2017-2019 and 2022-2025; bootstrap SE .026 to .054).
+
+`engine.roster.move_programs`, each offseason: a team's own part of (o, d), beyond its tier and conference, is a lasting part
+(`PROGRAM_LASTING` = .35 of its variance) plus a form that carries over .25 and is redrawn from the tier's fitted team covariance. The draw
+leans toward a better team by last season's results against expectation. Tier means are held exactly and the spread is stationary by
+construction. The change goes through engine.league's own maps: the batters' and pitchers' offsets and the team error rate.
+
+The two rates were fitted on a win-pct model of the engine's own seasons (logit slope 2.10 per log run of o + d, home .21, a roster-luck
+term sized to reproduce the engine's flat .73), then measured in full dynasties: `scripts/check_programs.py` (with the app),
+`reports/programs.md`.
+
+Two dynasties of 12 years (seeds 101 and 303, the AI making every choice), real against sim: win pct correlation .59 / .60 at one year,
+.52 / .47 at two, .46 / .44, .40 / .40, .42 / .39, .41 / .38, .41 / .39 and .37 / .38 at eight. Programs whose two-year average rose .150
+in seven years 12% / 12%, fell 10% / 13%. Ten different champions in 12 years in each, at most two titles for one school. Runs, HR, BA,
+K%, BB% and ERA hold from year 1 to year 12 (R/G 6.77 to 6.85, ERA 6.16 to 6.25), and so does the spread of team strength (.527 to .542).
+
+Players: a returner makes up half the gap between the level he came on (`Player.lvl`) and the new one; the newcomers carry the rest,
+weighted by role usage. A returning reliever clearly better than the last weekend starter takes his job (one a year, about 85 teams).
+
+Also: the class mix corrects for what the cuts add (sophomores and seniors ran 2 points short, juniors 3 over; now within 1), which
+closes that item of the balancing pass. Draft picks by tier read .52 to .54 P4 (.54 before, feed .57 to .61): still open.
+
+Season 1 is untouched: `scripts/check_log_identity.py` gives main's hashes (300 games f9ed3c2e..., stat lines 063460ca...), so the game
+maps need no drift check.
+
+Watch: a hitter's projected Contact falls 2 to 4 points for underclassmen, because the source's BABIP change is negative after the
+sophomore and junior seasons. It is the data's sign, and it reads oddly next to the other ratings: for Install 9A's development work.
+

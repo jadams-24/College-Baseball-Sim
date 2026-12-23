@@ -84,6 +84,7 @@ class Player:
     dev: object = None        # Phase 8 development: his own yearly gain beyond his class's, logit per rate (his potential; engine.roster)
     dev_tools: object = None  # the same for Speed, Glove, Arm and Stamina, rating points a year ({rating: points})
     last_dev: object = None   # the rating changes of his last offseason ({rating: points}); None for a newcomer
+    lvl: object = None        # Phase 8 programs: the team offset inside his z (the program's level when he arrived); None: his team's first level
 
 
 @dataclass
@@ -103,6 +104,8 @@ class Team:
     err_team: float = 0.0     # Phase 6: team error log-odds beyond its fielders (run prevention slope + team residual)
     tb: np.ndarray = None     # Phase 8: the team's logit offsets on its batters and on its pitchers (the team part of every
     tp: np.ndarray = None     # player's z), kept so a newcomer drawn for another season lands on this team's level
+    fx: np.ndarray = None     # Phase 8 programs: the team's own part of (o, d), beyond its tier and conference (log runs); moves each offseason
+    prog: dict = None         # its split into a lasting part and this year's form: {"base": (o, d), "form": (o, d)} (engine.roster move_programs)
     batters: list = field(default_factory=list)
     weekend_sp: list = field(default_factory=list)
     midweek_sp: list = field(default_factory=list)
@@ -232,7 +235,9 @@ def build_league(cfg: Phase2Config, rng: np.random.Generator) -> League:
         td = cfg.team_draw[tier]
         # an independent has no conference: it draws its own effect from its tier's conference distribution
         c = conf_fx[t.conference] if not confs[t.conference][3] else rng.multivariate_normal(np.zeros(2), td["conf_cov"], method="eigh")
-        t.o, t.d = np.array(td["mean"]) + c + rng.multivariate_normal(np.zeros(2), td["team_cov"], method="eigh")
+        fx = rng.multivariate_normal(np.zeros(2), td["team_cov"], method="eigh")
+        t.o, t.d = np.array(td["mean"]) + c + fx
+        t.fx = fx
         t.s_total = float(t.o + t.d)
         t.o_total, t.d_total = float(t.o), float(t.d)
         if pk6 and "tier_run_sd" in pk6:

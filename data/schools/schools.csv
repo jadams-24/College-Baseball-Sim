@@ -80,7 +80,7 @@ tid,ncaa_team_id,school,conference,tier,institution,unitid,city,state,latitude,l
 78,596548,George Mason,Atlantic 10,mid,George Mason University,232186,Fairfax,VA,38.83195,-77.307063
 79,596549,George Washington,Atlantic 10,mid,George Washington University,131469,Washington,DC,38.89923,-77.048363
 80,596550,Georgetown,Big East,mid,Georgetown University,131496,Washington,DC,38.908809,-77.073463
-81,596554,Georgia,SEC,p4,Georgia College & State University,139861,Milledgeville,GA,33.082787,-83.231962
+81,596554,Georgia,SEC,p4,University of Georgia,139959,Athens,GA,33.956262,-83.374039
 82,596552,Georgia St.,Sun Belt,mid,Georgia State University,139940,Atlanta,GA,33.7527,-84.38667
 83,596553,Georgia Tech,ACC,p4,Georgia Institute of Technology-Main Campus,139755,Atlanta,GA,33.77242,-84.394832
 84,596555,Gonzaga,WCC,mid,Gonzaga University,235316,Spokane,WA,47.666531,-117.400625
@@ -198,7 +198,7 @@ tid,ncaa_team_id,school,conference,tier,institution,unitid,city,state,latitude,l
 196,596696,Queens (NC),ASUN,mid,Queens University of Charlotte,199412,Charlotte,NC,35.189051,-80.833509
 197,596654,Quinnipiac,MAAC,low,Quinnipiac University,130226,Hamden,CT,41.418915,-72.894117
 198,596655,Radford,Big South,mid,Radford University,233277,Radford,VA,37.136907,-80.549728
-199,596656,Rhode Island,Atlantic 10,mid,Rhode Island College,217420,Providence,RI,41.842415,-71.46556
+199,596656,Rhode Island,Atlantic 10,mid,University of Rhode Island,217484,Kingston,RI,41.484691,-71.527356
 200,596657,Rice,The American,mid,Rice University,227757,Houston,TX,29.717897,-95.402035
 201,596658,Richmond,Atlantic 10,mid,University of Richmond,233374,University of Richmond,VA,37.577393,-77.538806
 202,596659,Rider,MAAC,low,Rider University,186283,Lawrenceville,NJ,40.278796,-74.737833
