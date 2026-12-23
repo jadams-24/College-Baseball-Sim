@@ -440,3 +440,14 @@ conference pages stay in the tools' working directories outside the repository.
 | `mlb_draft/` | picks 2021–2026 by round x source, class, conference and D1 program; slot values; the unsigned proxy (its README) |
 | `recruiting/` | `recruit_outcomes.csv`: ranked HS prospects 2019–2024 (MLB Pipeline board) by class x rank band x outcome (commitment tier, drafted and signed out of HS by round, reached campus, drafted from college two to four years later), counts only; `summary_tables.md` the per-class tables (`tools/build_recruit_outcomes.py`, `tools/summarize_recruit_outcomes.py`, fetched 2026-10-10) |
 | `wmt_player_seasons/` | player-season aggregates 2022–2026 from WMT's client programs: aging curves, levels by class, retention, tier moves, class composition, stat-roster sizes (its README) |
+
+## School identity corrections, 2026-12-22
+
+Georgia had matched Georgia College & State University (Milledgeville, Division II) and Rhode Island had matched Rhode Island
+College (Providence, Division III): each in the right state, so the state check passed. Both now have overrides in `scripts/build_school_locations.py`
+(University of Georgia 139959, University of Rhode Island 217484). Every other institution whose EADA classification is not
+Division I was checked by hand (FIU, Southern Indiana, Presbyterian, DBU: right). Still to refetch for the two:
+- EADA 2024-25 baseball expenses: the committed extract was cut by the old institution ids, so both are missing and graded at their
+  tier's median, confidence D, until `scripts/extract_eada.py` is rerun on the archive;
+- the climate normals: the nearest station already in the repository stands in (Georgia: Clemson, 58 miles).
+

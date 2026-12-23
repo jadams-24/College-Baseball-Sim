@@ -66,7 +66,6 @@ unitid,institution_name,classification,participants,head_coaches,assistant_coach
 137351,University of South Florida,NCAA Division I-FBS,60,1,3,576820,2716278,2716278
 137546,Stetson University,NCAA Division I-FCS,45,1,3,519841,2512324,2512324
 139755,Georgia Institute of Technology-Main Campus,NCAA Division I-FBS,46,1,3,977857,3778809,1053641
-139861,Georgia College & State University,NCAA Division II without football,48,1,1,143584,484686,481166
 139931,Georgia Southern University,NCAA Division I-FBS,49,1,4,470080,1854632,1854632
 139940,Georgia State University,NCAA Division I-FBS,40,1,3,293859,1560595,1560595
 140447,Mercer University,NCAA Division I-FCS,48,1,3,367638,1830779,1830779
@@ -231,7 +230,6 @@ unitid,institution_name,classification,participants,head_coaches,assistant_coach
 216597,Villanova University,NCAA Division I-FCS,38,1,3,698759,1673176,1673176
 217156,Brown University,NCAA Division I-FCS,34,1,2,177561,639939,639939
 217165,Bryant University,NCAA Division I-FCS,40,1,3,348666,1472179,1472179
-217420,Rhode Island College,NCAA Division III without football,40,1,3,66818,184543,184543
 217688,Charleston Southern University,NCAA Division I-FCS,40,1,2,299631,1089044,1089044
 217819,College of Charleston,NCAA Division I without football,52,1,3,491922,1752757,1752757
 217864,Citadel Military College of South Carolina,NCAA Division I-FCS,38,1,3,408738,1299533,1403681

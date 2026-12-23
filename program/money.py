@@ -222,6 +222,10 @@ def offseason(cfg, league, year: int, records: dict | None = None) -> None:
         b["eq"] = tg["eq"]
         for k in ("rev", "nil"):
             b[k] = b[k] + phase8.SMOOTH * (tg[k] - b[k])
+        # a shrinking pool still honors the deals its returners hold
+        deals = [p.money for p in roster(t) if getattr(p, "money", None) is not None]
+        b["rev"] = max(b["rev"], sum(d["rev"] for d in deals))
+        b["nil"] = max(b["nil"], sum(d["nil"] for d in deals) / phase8.NIL_COMMIT)
     z = _value_z(cfg, league)
     for t in league.teams:
         _allocate(cfg, league, t.tid, z, [p for p in roster(t) if getattr(p, "money", None) is None])

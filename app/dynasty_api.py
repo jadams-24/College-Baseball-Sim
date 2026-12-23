@@ -16,6 +16,9 @@
     GET  /api/dynasties/{id}/stats         the team's batting and pitching, national leaders; /teams/{tid}/stats any team's
     GET  /api/dynasties/{id}/roster        ratings, season lines, pitchers' last outings
     GET  /api/dynasties/{id}/lineup        the preferred starting nine and the batters; POST {pids | null} saves it
+    POST /api/dynasties/{id}/rotation      {weekend, midweek | null} the user's own rotation (null: the staff's order) -> the lineup tab
+    GET  /api/dynasties/{id}/history       the program year by year, former players, awards; /records the record books
+    GET  /api/dynasties/{id}/checkpoint    {save, meta, at}: the last save written during a long sim (no waiting for the sim)
     GET  /api/dynasties/{id}/postseason    conference tournaments, the field, regionals, supers, the CWS
     GET  /api/dynasties/{id}/summary       the end-of-year summary and the offseason placeholder
     GET  /api/dynasties/{id}/leaving       the Players Leaving stage: who intends to leave, why, the persuasion attempts
@@ -55,6 +58,8 @@ from app import identity, schools
 
 router = APIRouter()
 SAVE_DIR = Path(os.environ.get("CBS_SAVE_DIR", str(Path(__file__).resolve().parent.parent / "saves")))
+CHECKPOINT_SECONDS = 120   # a sim saves itself this often ...
+CHECKPOINT_SHARE = 20      # ... and never spends more than about 1/20 of its time on it
 MAX_LOADED = 1          # a season's engine state is a few hundred MB: one dynasty in memory on the 512 MB host
 _store = None       # set by app.api (the Store: world, games, lock, sign/verify)
 
@@ -88,6 +93,11 @@ class OpenIn(BaseModel):
 
 class SaveIn(BaseModel):
     save: str
+
+
+class RotationIn(BaseModel):
+    weekend: list[int] | None = None   # pitchers in order, Friday first; null hands the rotation back to the staff
+    midweek: list[int] | None = None
 
 
 class PersuadeIn(BaseModel):
@@ -152,8 +162,10 @@ def _autosave(did: str, d: dyn_mod.Dynasty) -> dict:
         SAVE_DIR.mkdir(parents=True, exist_ok=True)
         blob = dyn_mod.save_bytes(d)
         meta = _meta(did, d)
-    (SAVE_DIR / f"dyn_{did}.cbs").write_bytes(blob)
-    (SAVE_DIR / f"dyn_{did}.json").write_text(json.dumps(meta))
+    for name, data in ((f"dyn_{did}.cbs", blob), (f"dyn_{did}.json", json.dumps(meta).encode())):      # whole or not at all: a server stopped mid-write keeps the last one
+        tmp = SAVE_DIR / (name + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, SAVE_DIR / name)
     return meta
 
 
@@ -304,8 +316,19 @@ def sim(did: str, body: SimIn):
            "start": len(d.reg_games) + len(d.post_calls), "goal": d.sim_goal(body.target, body.pause_mine, body.stops)}
     _store.jobs[did] = job
 
+    mark = {"at": time.time(), "cost": 0.0}
+
     def progress(dd):
         job["played"] = len(dd.reg_games) + len(dd.post_calls); job["stage"] = dd.stage; job["date"] = dd.date_now()
+        # between two games nothing is half-played: a sim resumed from here plays on exactly (tests/test_app_history.py)
+        t0 = time.time()
+        if t0 - mark["at"] >= max(CHECKPOINT_SECONDS, CHECKPOINT_SHARE * mark["cost"]):
+            try:
+                _autosave(did, dd)
+                job["checkpoint"] = time.time()
+            except OSError:                 # a full disk never stops a sim
+                pass
+            mark["at"] = time.time(); mark["cost"] = mark["at"] - t0
 
     def run():
         try:
@@ -365,9 +388,10 @@ def progress(did: str):
     out = {"running": j.get("running", False), "kind": j.get("kind", "sim"), "played": j.get("played"), "total": j.get("total"), "stage": j.get("stage"),
            "date": j.get("date"), "error": j.get("error"), "ahead": j.get("ahead"), "ahead_total": j.get("ahead_total"),
            "started": j.get("started"), "elapsed": (time.time() - j["started"]) if j.get("started") and j.get("running") else None,
+           "checkpoint": j.get("checkpoint"), "known": did in _store.jobs,      # not known: this server has restarted since the sim began
            "stoppable": bool(j.get("running")) and j.get("kind") == "sim", "stopping": bool(getattr(d, "stop_requested", False) or j.get("cancel")),
            "pct": _pct(j)}
-    if not out["running"]:
+    if not out["running"] and d.tid is not None:              # no hub before a team is picked
         out["hub"] = _hub(did, d)
     return out
 
@@ -537,6 +561,43 @@ def set_lineup(did: str, body: LineupIn):
             return dyn_mod.lineup_json(d)
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+@router.post("/api/dynasties/{did}/rotation")
+def set_rotation(did: str, body: RotationIn):
+    d = _get(did)
+    if _running(did):
+        raise HTTPException(409, "a sim is running")
+    try:
+        with _store.lock:
+            d.set_rotation(body.weekend, body.midweek or [])
+            _autosave(did, d)
+            return dyn_mod.lineup_json(d)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/api/dynasties/{did}/history")
+def history(did: str):
+    from app import history as hist
+    return _read(lambda: hist.history_json(_get(did)))
+
+
+@router.get("/api/dynasties/{did}/records")
+def records(did: str):
+    from app import history as hist
+    return _read(lambda: hist.records_json(_get(did)))
+
+
+@router.get("/api/dynasties/{did}/checkpoint")
+def checkpoint(did: str):
+    """The last save on this server's disk, readable while a sim runs: the page mirrors it, so a restarted server costs
+    minutes of a long sim and not the sim."""
+    p = SAVE_DIR / f"dyn_{did}.cbs"
+    if not p.exists():
+        raise HTTPException(404, "no save yet")
+    meta = SAVE_DIR / f"dyn_{did}.json"
+    return {"save": _sign(p.read_bytes()), "meta": json.loads(meta.read_text()) if meta.exists() else {}, "at": p.stat().st_mtime}
 
 
 @router.get("/api/dynasties/{did}/teams/{tid}")

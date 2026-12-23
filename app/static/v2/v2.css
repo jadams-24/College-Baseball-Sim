@@ -712,3 +712,10 @@ button.danger:hover:not(:disabled) { background: linear-gradient(180deg, #E0404E
 .mbar { height: 8px; border-radius: 2px; background: var(--panel3); border: 1px solid var(--line2); overflow: hidden; margin: 4px 0 6px; }
 .mbar i { display: block; height: 100%; background: var(--stat); }
 @media (max-width: 900px) { .pools { grid-template-columns: 1fr; } }
+
+/* the History tab and the rotation (2026-12-22) */
+details.body > summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.rec-note { margin: 6px 0; }
+#rotation select { min-width: 220px; max-width: 100%; }
+/* tabs that are not built yet give their room to the school's name on all but wide screens */
+@media (max-width: 1560px) { .tb-tabs button:disabled { display: none; } }

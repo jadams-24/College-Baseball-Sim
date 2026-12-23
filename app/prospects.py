@@ -223,7 +223,10 @@ def round_range(rank: int) -> str:
 
 def program_json(d, board_rows: list) -> dict:
     mine = [dict(r, round_range=round_range(r["rank"])) for r in board_rows if r["mine"]]
-    return {"players": mine, "history": [], "history_note": "Draft history fills in once seasons carry over."}
+    from app import history
+    drafted = sorted(({"name": x["name"], "pos": x["pos"], "class": x["class"], "year": x["left"], "round": x["round"], "pick": x["pick"]}
+                      for x in history.of(d)["alumni"].values() if x["round"]), key=lambda x: (-x["year"], x["pick"]))
+    return {"players": mine, "history": drafted, "history_note": "" if drafted else "None of your players has been drafted and signed yet."}
 
 
 def draft_json(d) -> dict:

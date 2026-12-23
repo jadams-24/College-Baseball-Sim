@@ -164,6 +164,8 @@ class Dynasty:
         self.schedule = []
         self.skip = np.zeros(0, bool)
         self.persuade: dict = {}                 # pid -> whether the offseason's persuasion attempt kept him (Players Leaving)
+        self.rotation = False                    # the user set his own rotation this season (the Lineup tab): his weekend starters go in order
+        self.archive: dict | None = None         # what the dynasty remembers across years (app/history.py)
         self.pref_lineup: list | None = None     # the user's preferred starting nine in batting order (the Lineup tab); None: the AI picks
         self.dropped = np.zeros(0, bool)         # the midweek slots a team never scheduled (engine.world.schedule_mask): part of skip, never shown
         self.seeds: list = []
@@ -237,8 +239,10 @@ class Dynasty:
         nxt = self.year + 1
         plan, kept = self.off_plan(), {pid for pid, ok in self.persuade.items() if ok}
         self._uid_before = {p.pid: p.uid for p in self.team.batters}
+        from app import history
+        history.close_season(self, plan, kept, self._money_recs)       # careers, awards, records and where the leavers went
         s_apply = self._off_seeds(nxt)[1]
-        info = roster.apply_offseason(self.cfg, self.league, plan, np.random.Generator(np.random.PCG64(s_apply)), kept=kept, hold={self.tid})
+        info = roster.apply_offseason(self.cfg, self.league, plan, np.random.Generator(np.random.PCG64(s_apply)), kept=kept, hold={self.tid}, records=self._money_recs)      # the season's results move the programs too
         self.persuade, self._plan, self._risk = {}, None, None
         self.offseason = dict(info["teams"][self.tid], year=nxt, left_by_class=info["left"], arrived_by_class=info["arrived"], returned=info["returned"], persuaded=len(kept))
         if not self.camp_open():                 # camp off (config.phase8): nothing to cut
@@ -255,7 +259,10 @@ class Dynasty:
         cuts = roster.auto_cuts(self.cfg, self.league, self.tid) if cut_uids is None else [int(u) for u in cut_uids]
         rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(entropy=self.seed, spawn_key=(8, nxt, 7))))
         first = min(n.uid for n in self.league.camps[self.tid])
+        from app import history
+        cutting = [p for p in roster.camp(self.league, self.tid) if p.uid in set(cuts)]
         gone = roster.cut_roster(self.cfg, self.league, self.tid, cuts, rng)          # raises ValueError on illegal cuts
+        history.close_cuts(self, cutting)
         t = self.team
         self.offseason["cut"] = gone
         self.offseason["arrived"] = [x for x in self.offseason["arrived"] if x[0] not in {g[0] for g in gone}] + \
@@ -267,6 +274,9 @@ class Dynasty:
         nxt = self.year + 1
         _, _, self._s_sched, self._s_games, self._s_cancel, self._s_post, self._s_len = self._off_seeds(nxt)
         self.year = nxt
+        self.rotation = False                    # new arms, new roles: the staff's order until the coach sets his
+        from app import history
+        history.prune(self)
         uid_before = getattr(self, "_uid_before", {})
         # the preferred lineup stands only if all nine are back (a newcomer takes a leaver's roster slot)
         if self.pref_lineup and any(self._player(pid).uid != uid_before.get(pid) for pid in self.pref_lineup):
@@ -439,6 +449,8 @@ class Dynasty:
     def _play_logged(self, rng, home, away, weekend, **kw):
         """The engine's play() (a GameSession run to the end, the AI on both sides) with the game log kept, so the
         plate appearances can be counted by the opponent's hand (the splits, app-side; the draws are the same)."""
+        if self.tid in (home.tid, away.tid) and not kw.get("tournament"):
+            self._plan_rotation(kw.get("week", 0), weekend)
         ctrl = None
         if getattr(self, "pref_lineup", None) and self.tid in (home.tid, away.tid):
             # the user's preferred lineup when the AI plays his game; no preference: the engine's own default (both sides the AI)
@@ -568,6 +580,30 @@ class Dynasty:
             raise ValueError("a lineup is nine different batters of your team, in batting order")
         self.pref_lineup = pids
 
+    # ---- the rotation (the Lineup tab) -------------------------------------------------------------------
+    def set_rotation(self, weekend, midweek) -> None:
+        """The user's own rotation, or None for the staff's order (by talent). Roles change at once; a weekend series in
+        progress keeps the starters already planned for it."""
+        from engine import roster
+        if self.runner is not None:
+            raise ValueError("finish the open game first")
+        t = self.team
+        if weekend is None:
+            q = sorted(staff(t), key=lambda p: (-roster._PIT_QUALITY(p), p.pid))
+            sp = [p for p in q if p.group != "rp"]                     # the staff's starters, best first
+            n = len(t.weekend_sp)
+            roster.set_rotation(self.league, self.tid, [p.pid for p in sp[:n]], [p.pid for p in sp[n:]])
+            self.rotation = False
+            return
+        roster.set_rotation(self.league, self.tid, weekend, midweek)
+        self.rotation = True
+
+    def _plan_rotation(self, week: int, weekend: bool, mgr=None) -> None:
+        """With the user's own rotation, his weekend starters go in his order: the series plan the Decider would draw is set to it."""
+        if getattr(self, "rotation", False) and weekend:
+            t = self.team
+            (mgr or self.mgr).series_plan.setdefault((self.tid, int(week)), [(p, k + 1) for k, p in enumerate(t.weekend_sp)])
+
     def my_games(self) -> list:
         return [i for i, g in enumerate(self.schedule) if self.mine(g) and not self.skip[i]]
 
@@ -681,6 +717,7 @@ class Dynasty:
             g = self.schedule[p["i"]]
             seed = self.seeds[p["i"]]
             ex = {"weekend": bool(g.weekend), "week": int(g.week), "day": int(g.day), "date": int(g.date)}
+            self._plan_rotation(g.week, bool(g.weekend))
             r = GameRunner.new(self.adapter, p["home"], p["away"], user_side, seed, exhibition=ex, mgr=self.mgr)
         else:
             ex = {"weekend": True, "week": int(p["date"]) // 7, "day": 0, "date": int(p["date"])}
@@ -728,6 +765,7 @@ class Dynasty:
         if p["stage"] == "regular":
             g = self.schedule[p["i"]]
             ex = {"weekend": bool(g.weekend), "week": int(g.week), "day": int(g.day), "date": int(g.date)}
+            self._plan_rotation(g.week, bool(g.weekend), mgr)
             return GameRunner.new(self.adapter, p["home"], p["away"], user_side, self.seeds[p["i"]], exhibition=ex, mgr=mgr)
         ex = {"weekend": True, "week": int(p["date"]) // 7, "day": 0, "date": int(p["date"])}
         return GameRunner.new(self.adapter, p["home"], p["away"], user_side, p["seed"], exhibition=ex, mgr=mgr, neutral=bool(p["neutral"]), tournament=True)
@@ -945,6 +983,7 @@ def save_bytes(d: Dynasty) -> bytes:
              # everything but the fitted tables, which the live Manager of the loading process supplies
              "mgr_state": {k: v for k, v in vars(d.mgr).items() if k not in MANAGER_STATIC} if d.mgr else {},
              "s": (d._s_sched, d._s_games, d._s_cancel, d._s_post, d._s_len),
+             "archive": getattr(d, "archive", None), "rotation": getattr(d, "rotation", False),
              "history": getattr(d, "history", []), "offseason": getattr(d, "offseason", None), "persuade": getattr(d, "persuade", {}),      # Phase 8: finished years, the last offseason's moves
              "runner": d.runner.save_bytes() if d.runner is not None else None}
     _Pickler(buf, ext).dump(state)
@@ -967,6 +1006,7 @@ def load_bytes(cfg, data: bytes) -> Dynasty:
     d.schedule, d.skip, d.seeds, d.pos = st["schedule"], st["skip"], st["seeds"], st["pos"]
     d.pref_lineup = st.get("pref_lineup")
     d.history, d.offseason, d.persuade = st.get("history", []), st.get("offseason"), st.get("persuade", {})
+    d.archive, d.rotation = st.get("archive"), st.get("rotation", False)
     d.dropped = st.get("dropped")
     if d.dropped is None:               # a save from before 2026-11-26: the dropped slots redrawn from their own stream (the same draw)
         d.dropped = (schedule_mask(d.schedule, len(d.league.teams), np.random.Generator(np.random.PCG64(d._s_len)))
@@ -1468,7 +1508,10 @@ def lineup_json(d: Dynasty) -> dict:
         opp_side = "away" if nj["side"] == "home" else "home"
         nxt = {"date": nj["date"], "side": nj["side"], "opp": nj["teams"][opp_side], "opp_tid": nj[opp_side], "conf_game": nj["conf_game"],
                "series": nj["series"], "stage": nj["stage"], "starter": (nj.get("probables") or {}).get(opp_side)}
-    return {"team": d.tname(d.tid), "lineup": list(pref or default), "custom": pref is not None, "default": default, "next": nxt,
+    t = d.team
+    rotation = {"weekend": [p.pid for p in t.weekend_sp], "midweek": [p.pid for p in t.midweek_sp], "custom": bool(getattr(d, "rotation", False)), "locked": d.runner is not None,
+                "pitchers": [dict(player_json(p), stats=_pit_stats(d.pstats[p.pid]), hand=_hand(p), year=_year(p)) for p in staff(t)]}
+    return {"rotation": rotation, "team": d.tname(d.tid), "lineup": list(pref or default), "custom": pref is not None, "default": default, "next": nxt,
             "batters": [dict(player_json(p), stats=_bat_stats(d.bstats[p.pid]), hand=_hand(p), year=_year(p)) for p in d.team.batters]}
 
 
@@ -1753,8 +1796,13 @@ def summary_json(d: Dynasty) -> dict:
             "done": d.stage == "done",
             # Phase 8: Year 2 is playable once every player carries a class year (a dynasty started before does not)
             "camp": d.camp_open(), "next_year": d.year + 1, "can_advance": d.stage == "done" and all(getattr(t, "tb", None) is not None for t in d.league.teams) and all(getattr(p, "year", "") for p in d.league.players),
-            "history": getattr(d, "history", []),
-            "offseason": ["Transfer portal", "Recruiting", "Money"]}
+            "history": getattr(d, "history", []), "awards": _awards(d),
+            "offseason": ["Transfer portal", "Recruiting"]}
+
+
+def _awards(d: Dynasty) -> dict | None:
+    from app import history
+    return history.awards_json(d) or (history.of(d)["awards"].get(d.year) if d.camp_open() else None)
 
 
 # ---- the player page ---------------------------------------------------------------------------------
@@ -1779,6 +1827,8 @@ def player_page_json(d: Dynasty, pid: int) -> dict | None:
     t = d.league.teams[tid]
     out = dict(player_json(p), hand=_hand(p), year=_year(p), team=schools.team_fields(t), tid=tid, dev=_dev_json(p))
     out["season"] = _bat_stats(d.bstats[pid]) if p.side == "bat" else _pit_stats(d.pstats[pid])
+    from app import history
+    out["career"] = history.career_json(d, p)
     sp = d.splits.get(pid, {})
     out["splits"] = {"L": _split_stats(sp.get("L")), "R": _split_stats(sp.get("R")), "vs": "LHP / RHP" if p.side == "bat" else "LHB / RHB"}
     log = []
@@ -1817,4 +1867,9 @@ def team_page_json(d: Dynasty, tid: int) -> dict | None:
     return {"team": schools.team_fields(t), "tid": tid, "record": rec, "conf_record": crec, "rpi_rank": rank, "me": tid == d.tid,
             "roster": roster_json(d, tid), "schedule": schedule_json(d, tid),
             "standing": {"conference": conf, "conference_full": schools.conference_full(conf), "rows": st["conferences"].get(conf, [])}, "report_card": card,
-            "games_played": sum(rec)}
+            "games_played": sum(rec), "history": program_history(d, tid), "ratings": ratings_2080(d)[tid]}
+
+
+def program_history(d: Dynasty, tid: int) -> list:
+    from app import history
+    return history.program_json(d, tid)

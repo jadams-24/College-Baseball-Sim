@@ -18,11 +18,15 @@ regulars, his position), whose class is drawn from the mix that brings the tier'
 A newcomer is the player a fresh draw of the league (the same talent model, another seed: the "donor" league) put in
 that slot, moved from the donor team's level to this team's: z = donor z - donor team offsets + this team's offsets,
 his ratings read again from z. So each season's league is a draw from the calibrated talent model around the same
-teams: the talent and team-strength distributions cannot drift, which is the Phase 8 gate (every Phase 1-7 row
+tiers: the talent and team-strength distributions cannot drift, which is the Phase 8 gate (every Phase 1-7 row
 over 20+ years of turnover).
 
 Development (2026-11-27): a returner's talent changes by his class's mean gain, his own rate and noise; newcomers
 arrive lower so each group's league mean holds; a bench batter can take a regular's job (PHASE8_NOTES).
+
+Programs that move (2026-12-22, move_programs): each offseason every team's own part of its strength keeps a lasting
+part and redraws most of its form, last season's results counting; returners make up part of the gap to the new level and the newcomers the rest. The spread of team
+strength stays the calibrated one; who sits where changes.
 
 Not here yet (plans/phase8_retention_2026-11-26.md): the draft's
 own sign-or-return decision and the portal's destinations (a leaver is gone), money, dealbreakers, rosters deeper than
@@ -181,11 +185,152 @@ def _rank_team(cfg, t, rng) -> None:
         setattr(t, name, lst)
 
 
-def _newcomer(scale, donor, d_team, leaver, t, year: str, uid: int):
+def _team_effect(cfg, league) -> None:
+    """Every team's own part of (o, d) and its split into a lasting part and a form, once per league. A league saved
+    before teams kept their effect (Team.fx) gets it back as its totals less its tier's mean and its conference's mean."""
+    for t in league.teams:
+        if t.fx is None:
+            mean = lambda q: np.array([q.o_total, q.d_total]) - np.array(cfg.team_draw[q.tier]["mean"])
+            _, tids, _, independents = league.conferences[t.conference]
+            t.fx = mean(t) - (np.zeros(2) if independents else np.mean([mean(league.teams[i]) for i in tids], axis=0))
+
+
+def _sqrt_cov(cov) -> np.ndarray:
+    v, q = np.linalg.eigh(np.array(cov))
+    return q @ np.diag(np.sqrt(np.clip(v, 0.0, None))) @ q.T
+
+
+def _results_z(league, records) -> np.ndarray:
+    """Each team's win pct against what its strength o + d predicts, a z-score within its tier (0 with no records)."""
+    z = np.zeros(len(league.teams))
+    if not records:
+        return z
+    for tier in sorted({t.tier for t in league.teams}):
+        ts = [t for t in league.teams if t.tier == tier and sum(records.get(t.tid, {}).get(k, 0) for k in ("w", "l"))]
+        if len(ts) <= 2:
+            continue
+        x = np.array([t.o + t.d for t in ts], float)
+        y = np.array([records[t.tid]["w"] / (records[t.tid]["w"] + records[t.tid]["l"]) for t in ts], float)
+        slope, icpt = np.polyfit(x, y, 1)
+        e = y - (slope * x + icpt)
+        if e.std() > 0:
+            for t, v in zip(ts, e / e.std()):
+                z[t.tid] = v
+    return z
+
+
+def move_programs(cfg, league, rng, records=None) -> dict:
+    """Move every program's level by one year, in place (config.phase8, programs that move): new effect = lasting part +
+    PROGRAM_CARRY x form + a fresh draw, the draw leaning toward a better team by last season's results (`records`: tid ->
+    {"w", "l"}). The change goes into (o, d), the batters' and pitchers' offsets and the team's error rate as
+    engine.league builds them; each tier keeps its mean. Returns tid -> the change of o + d."""
+    from config import phase6
+    first = any(t.prog is None for t in league.teams)
+    _team_effect(cfg, league)
+    v_bat, v_pit = np.array(cfg.v_bat), np.array(cfg.v_pit)
+    fl6 = phase6.load().get("fielding6") if phase6.on("fielding") else None
+    phi = phase6.load().get("fielding_scale", {}).get("phi_engine") if fl6 else None
+    last, carry, res = phase8.PROGRAM_LASTING, phase8.PROGRAM_CARRY, phase8.PROGRAM_RESULTS
+    root = {tier: _sqrt_cov(d["team_cov"]) for tier, d in cfg.team_draw.items()}
+    won = _results_z(league, records)
+    form = {}
+    for t in league.teams:
+        split, draw = rng.standard_normal(2), rng.standard_normal(2)
+        r = root[t.tier]
+        if first:                                            # the conditional split of a drawn effect: both parts keep their variances
+            base = last * t.fx + np.sqrt(last * (1 - last)) * (r @ split)
+            t.prog = {"base": base, "form": t.fx - base}
+        q = r @ np.ones(2)
+        q = q / np.linalg.norm(q)                            # the direction of a better team (o + d) in the draw's own units
+        if records:
+            along = float(q @ draw)
+            draw = draw + (res * won[t.tid] + np.sqrt(1 - res * res) * along - along) * q
+        form[t.tid] = carry * t.prog["form"] + np.sqrt((1 - carry * carry) * (1 - last)) * (r @ draw)
+    out = {}
+    for tier in sorted(root):                                # who sits where changes, not the tier's level
+        ts = [t for t in league.teams if t.tier == tier]
+        shift = np.mean([t.prog["form"] - form[t.tid] for t in ts], axis=0)
+        for t in ts:
+            f = form[t.tid] + shift
+            do, dd = (float(x) for x in f - t.prog["form"])
+            g = lambda m, x: m[0] * x + m[1] * x ** 2        # engine.league's strength map
+            t.tb = t.tb + (g(cfg.map_o, t.o + do) - g(cfg.map_o, t.o)) * v_bat
+            tp = t.tp - (g(cfg.map_d, t.d + dd) - g(cfg.map_d, t.d)) * v_pit
+            if fl6:                                          # a better run prevention also makes fewer errors: the staff gets the rest
+                de = fl6["team_error"]["slope_d"] * dd
+                t.err_team += de
+                if phi:
+                    tp = tp - phi * de * v_pit
+            t.tp = tp
+            t.o, t.d = t.o + do, t.d + dd
+            t.o_total, t.d_total, t.s_total = t.o_total + do, t.d_total + dd, t.s_total + do + dd
+            t.prog = {"base": t.prog["base"], "form": f}
+            t.fx = t.prog["base"] + f
+            out[t.tid] = do + dd
+    return out
+
+
+def _arrival_level(t, going) -> dict:
+    """side -> the team offset this offseason's newcomers arrive on: beyond the team's new level by what the returners,
+    who carry part of the levels they came on, leave to make up (weights config.phase8.GROUP_WEIGHT)."""
+    out = {}
+    for side, ps, level in (("bat", t.batters, t.tb), ("pit", t.weekend_sp + t.midweek_sp + t.relievers, t.tp)):
+        w = lambda p: phase8.GROUP_WEIGHT[p.group]
+        back = [p for p in ps if p.pid not in going]
+        w_new, w_back = sum(w(p) for p in ps if p.pid in going), sum(w(p) for p in back)
+        if not back or not w_new:
+            out[side] = level
+            continue
+        mean = sum(w(p) * np.asarray(p.lvl, float) for p in back) / w_back
+        out[side] = level + min(w_back / w_new, phase8.PROGRAM_CATCH_UP_MAX) * (level - mean)
+    return out
+
+
+def _promote_arm(t, scale) -> None:
+    """A returning reliever clearly better than the team's last returning weekend starter takes his job (one move a year,
+    the AI staff's; config.phase8.ARM_MARGIN). Both keep their Stamina ratings in their new roles."""
+    sp = [p for p in t.weekend_sp if p.last_dev is not None]
+    rp = [p for p in t.relievers if p.last_dev is not None]
+    if not sp or not rp:
+        return
+    out, up = min(sp, key=lambda p: (_PIT_QUALITY(p), p.uid)), max(rp, key=lambda p: (_PIT_QUALITY(p), -p.uid))
+    if _PIT_QUALITY(up) > _PIT_QUALITY(out) + phase8.ARM_MARGIN:
+        _swap_roles(scale, t, out, up)
+
+
+def _swap_roles(scale, t, a, b) -> None:
+    """Two pitchers of a team trade roles and places on the staff."""
+    lists = [t.weekend_sp, t.midweek_sp, t.relievers]
+    la, lb = (next(x for x in lists if any(q is p for q in x)) for p in (a, b))
+    ia, ib = (next(i for i, q in enumerate(x) if q is p) for x, p in ((la, a), (lb, b)))
+    la[ia], lb[ib] = b, a
+    a.group, b.group, a.order, b.order = b.group, a.group, b.order, a.order
+    for p in (a, b):
+        p.log_theta = scale.log_theta(p.group, p.ratings["stamina"])
+
+
+def set_rotation(league, tid: int, weekend, midweek) -> None:
+    """A coach's own rotation: the weekend starters in order (Friday first) and the midweek starters in order, any of
+    his pitchers; whoever they push out takes the role they leave. Raises ValueError on an illegal rotation."""
+    t, scale = league.teams[tid], RatingScale()
+    want = [int(x) for x in list(weekend) + list(midweek)]
+    staff = {p.pid: p for p in t.weekend_sp + t.midweek_sp + t.relievers}
+    if len(list(weekend)) != len(t.weekend_sp) or len(list(midweek)) != len(t.midweek_sp) or len(set(want)) != len(want) or not set(want) <= set(staff):
+        raise ValueError(f"a rotation is {len(t.weekend_sp)} weekend and {len(t.midweek_sp)} midweek starters, all different, from your own staff")
+    for lst, pids in ((t.weekend_sp, weekend), (t.midweek_sp, midweek)):
+        for i, pid in enumerate(pids):
+            if lst[i].pid != int(pid):
+                _swap_roles(scale, t, lst[i], staff[int(pid)])
+
+
+def _newcomer(scale, donor, d_team, leaver, t, year: str, uid: int, level=None):
     """The donor player in the leaver's slot on team t: the donor's own draw (his deviation from his team, his
-    position, speed, glove, arm, hands, stamina, hold and name), on team t's level."""
+    position, speed, glove, arm, hands, stamina, hold and name), on team t's level (`level`: side -> offset, else t's own)."""
     p = copy.copy(donor)
     off_d, off_t = (d_team.tb, t.tb) if p.side == "bat" else (d_team.tp, t.tp)
+    if level is not None:                                    # programs that move: the level this year's newcomers arrive on
+        off_t = level[p.side]
+    p.lvl = np.array(off_t, float)
     z = np.asarray(donor.z, float) - off_d + off_t
     ratings, hidden = scale.split(p.side, z)
     p.ratings = dict({k: v for k, v in donor.ratings.items() if k in _KEEP_RATINGS}, **ratings)
@@ -227,7 +372,7 @@ def _steady(scale, league, donor, newcomers, tools, also=()) -> None:
 
 def _promote(cfg, t) -> None:
     """A bench batter who now out-hits the regular at his own position takes the job (the roles swap; positions,
-    gloves and arms stay each player's own). Pitchers keep their role groups for now, and the DH his."""
+    gloves and arms stay each player's own). The DH keeps his; pitchers: _promote_arm."""
     for reg in [p for p in t.batters if p.group == "regular"]:
         cand = [p for p in t.batters if p.group == "bench" and p.pos == reg.pos]
         if cand:
@@ -319,19 +464,20 @@ def plan_offseason(league, rng, usage=None, cfg=None) -> dict:
     return plan
 
 
-def advance_year(cfg, league, rng, usage=None) -> dict:
+def advance_year(cfg, league, rng, usage=None, records=None) -> dict:
     """One offseason, in place (module docstring): the plan, then its application with nobody persuaded."""
     s_plan, s_apply = rng.bit_generator.seed_seq.spawn(2)
     plan = plan_offseason(league, np.random.Generator(np.random.PCG64(s_plan)), usage, cfg)
-    return apply_offseason(cfg, league, plan, np.random.Generator(np.random.PCG64(s_apply)))
+    return apply_offseason(cfg, league, plan, np.random.Generator(np.random.PCG64(s_apply)), records=records)
 
 
-def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=()) -> dict:
+def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=(), records=None) -> dict:
     """Apply a plan in place: returns move up a class, leavers (less the pids in `kept`, persuaded to stay) are
     replaced by newcomers. `rng` gives the donor league's seed and the newcomers' draws. Returns the counts by
     class and each team's leavers (uid, name, class, group, pos, reason) and newcomers (uid, name, class, group, pos).
     Camp (config.phase8.CAMP_EXTRA): every team also brings in extra players; each team cuts back to its roster size
-    at once (the AI's cuts), except the teams in `hold`, whose extras wait in league.camps[tid] for cut_roster."""
+    at once (the AI's cuts), except the teams in `hold`, whose extras wait in league.camps[tid] for cut_roster.
+    `records` (tid -> {"w", "l"}): the finished season, read by move_programs."""
     from engine.league import build_league
     shares = phase8.roster()["shares"]
     kept = set(kept)
@@ -344,9 +490,24 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=()) -> dict:
     scale = RatingScale()
     out = {"left": {c: 0 for c in CLASSES}, "arrived": {c: 0 for c in CLASSES}, "returned": 0, "teams": {}}
     going = {p.pid for p in league.players if p.year == CLASSES[-1] or not (plan[p.pid]["stays"] or p.pid in kept)}
+    s_dev, s_prog = seeds[1].spawn(2)                                    # development's and the programs' own streams: the other draws stay put
+    level = {}
+    if phase8.on("programs"):                                            # before the returners develop
+        for p in league.players:
+            if p.lvl is None:
+                p.lvl = np.array(league.teams[p.team].tb if p.side == "bat" else league.teams[p.team].tp, float)
+        out["moved"] = move_programs(cfg, league, np.random.Generator(np.random.PCG64(s_prog)), records)
+        for p in league.players:                                         # a rising program's returners rise with it, in part
+            if p.pid not in going:
+                t = league.teams[p.team]
+                step = phase8.PROGRAM_RETURNERS * ((t.tb if p.side == "bat" else t.tp) - p.lvl)
+                p.lvl = p.lvl + step
+                p.z = np.asarray(p.z, float) + step
+                if not phase8.on("development"):
+                    _set_z(scale, p, p.z)
+        level = {t.tid: _arrival_level(t, going) for t in league.teams}
     left_year = {}
     dev_on = phase8.on("development")
-    s_dev = seeds[1].spawn(1)[0]                                         # development's own stream: the other draws stay put
     devr = np.random.Generator(np.random.PCG64(s_dev))
     cmean = {side: _class_mean(side) for side in ("bat", "pit")}
     ysd = {side: _dev_sd(scale, side, "year") for side in ("bat", "pit")}
@@ -368,11 +529,15 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=()) -> dict:
             out["returned"] += 1
     # the newcomers' class mix, by tier: in proportion to each class's shortfall against the rosters' shares once
     # the returners have moved up (all freshmen are new; the later classes' newcomers are transfers)
+    # (less what the cuts and promotions have been adding to a class: class_bias, corrected a part each year)
     mix = {}
+    if getattr(league, "class_bias", None) is None:
+        league.class_bias = {}
     for tier in shares:
         ys = [p.year for p in league.players if league.teams[p.team].tier == tier]
         back = [p.year for p in league.players if league.teams[p.team].tier == tier and p.pid not in going]
-        short = {c: max(shares[tier][c] * len(ys) - back.count(c), 0.0) for c in CLASSES}
+        want = {c: max(shares[tier][c] - league.class_bias.get(tier, {}).get(c, 0.0), 0.0) for c in CLASSES}
+        short = {c: max(want[c] * len(ys) - back.count(c), 0.0) for c in CLASSES}
         tot = sum(short.values())
         mix[tier] = {c: short[c] / tot for c in CLASSES} if tot > 0 else dict(shares[tier])
     newcomers, camps, first_uid = [], {}, league.next_uid
@@ -394,7 +559,7 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=()) -> dict:
                 same = [q for q in d_bench if q.pos == p.pos] or d_bench
                 d = same[int(turn.integers(len(same)))]          # at random: the donor list is in start-rank order
                 d_bench.remove(d)
-            n = _newcomer(scale, d, dt, p, t, _pick(turn, mix[t.tier]), league.next_uid)
+            n = _newcomer(scale, d, dt, p, t, _pick(turn, mix[t.tier]), league.next_uid, level.get(t.tid))
             league.next_uid += 1
             n.last_dev = None
             _arrive(n, dev_on, cmean, tools)
@@ -415,7 +580,7 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=()) -> dict:
             pool = list(free[side])
             for _ in range(min(phase8.CAMP_EXTRA[side], len(pool)) if phase8.on("camp") else 0):
                 d = pool.pop(int(turn.integers(len(pool))))
-                n = _newcomer(scale, d, d2, d, t, _pick(turn, mix[t.tier]), league.next_uid)
+                n = _newcomer(scale, d, d2, d, t, _pick(turn, mix[t.tier]), league.next_uid, level.get(t.tid))
                 league.next_uid += 1
                 n.pid, n.last_dev = -1, None
                 _arrive(n, dev_on, cmean, tools)
@@ -431,6 +596,15 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=()) -> dict:
     out["cut_returners"] = sum(1 for v in out["teams"].values() for c in v["cut"] if c[0] < first_uid)      # cut players who were on the roster last season
     for t in league.teams:
         out["teams"][t.tid]["arrived"] = [(n.uid, n.name, n.year, n.group, n.pos) for n in t.batters + t.weekend_sp + t.midweek_sp + t.relievers if n.uid >= first_uid]
+    if dev_on and phase8.on("programs"):
+        for t in league.teams:                                          # before the league is levelled, like the AI's cuts
+            if t.tid not in hold:
+                _promote_arm(t, scale)
+    now = class_shares(league)
+    for tier in shares:
+        bias = league.class_bias.setdefault(tier, {c: 0.0 for c in CLASSES})
+        for c in CLASSES:
+            bias[c] += phase8.CLASS_CORRECTION * (now[tier][c] - shares[tier][c])
     if dev_on:
         _steady(scale, league, donor, fresh, tools, also=held)
     league.camps = {tid: camps[tid] for tid in sorted(hold) if camps.get(tid)}
@@ -514,6 +688,8 @@ def cut_roster(cfg, league, tid: int, cut_uids, rng) -> list:
     gone = _cut(cfg, league, t, league.camps.pop(tid), list(cut_uids), RatingScale())
     if phase8.on("development"):
         _promote(cfg, t)
+        if phase8.on("programs"):
+            _promote_arm(t, RatingScale())
     _rank_team(cfg, t, rng)
     return gone
 
