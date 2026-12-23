@@ -313,7 +313,6 @@
   "p7_rpi_formula": true,
   "p7_cancel_rate": true,
   "p7_games_per_team": true,
-  "p7_win_pct_sd_p4": true,
   "p7_win_pct_sd_mid": true,
   "p7_win_pct_sd_low": true,
   "p7_best_win_pct": true,
@@ -350,10 +349,6 @@
   "p7_games_per_team": [
    52.301465798045605,
    0.031237966167182555
-  ],
-  "p7_win_pct_sd_p4": [
-   0.11387373554737437,
-   0.001388342655856775
   ],
   "p7_win_pct_sd_mid": [
    0.13364446535585986,
