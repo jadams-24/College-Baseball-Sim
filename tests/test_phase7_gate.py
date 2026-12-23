@@ -9,7 +9,7 @@ conference tournaments won by the regular-season champion; the NCAA's same-confe
 Phase 1, 2, 4, 5 and 6 gate on the same run. The field, RPI distribution and tier win% spreads are benchmarked on
 2025-2026 (the current conference map) with season-to-season variation in the tolerance. Reported, not gated:
 the scheduled-games distribution, P4 vs mid margins, the RPI of the teams ranked 32 and 64 (watch item "offense
-extremes compressed", 2026-10-05 and 2026-10-07), the champion's tier and the watch-item re-checks. Never xfail or widen
+extremes compressed", 2026-10-05 and 2026-10-07), P4's win% spread (watch item, owner decision 2026-12-22), the champion's tier and the watch-item re-checks. Never xfail or widen
 these.
 """
 from __future__ import annotations
@@ -41,8 +41,9 @@ def test_committed_report_agrees(status) -> None:
 
 
 @pytest.mark.parametrize("group", list(GROUPS))
-def test_phase7_gate(status: dict, group: str) -> None:
+def test_phase7_gate(gate_run: dict, status: dict, group: str) -> None:
     rows = {k: v for k, v in status.items() if GROUPS[group](k) and v is not None}
     assert rows, f"no gate rows for {group}"
     failed = sorted(k for k, v in rows.items() if not v)
-    assert not failed, f"{group}: outside tolerance: {failed} (see reports/phase7.md)"
+    rows7 = "\n".join(x for x in gate_run["phase7_text"].splitlines() if x.startswith("|") and "fail" in x.lower())      # this run's own values
+    assert not failed, f"{group}: outside tolerance: {failed} (see reports/phase7.md)\n{rows7}"

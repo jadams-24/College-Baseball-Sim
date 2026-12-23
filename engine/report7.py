@@ -230,7 +230,9 @@ def build_report7(agg: dict, seeds: list, statuses: dict) -> tuple[str, Status]:
                            f"below 42 ({sdist['share_below_42']:.3f}) at its 42 weekend games |"))
     s = b["standings"]
     for tr in TIERS:
-        crow("season", f"p7_win_pct_sd_{tr}", f"Win% SD across teams, {tr}", f"win_pct_sd_{tr}", f"win_pct_sd_by_tier/{tr}", 4)
+        # P4: watch item "P4 win% spread" (owner decision 2026-12-22, individual bench batters): .1119 against .1205 +- .0081
+        crow("season", f"p7_win_pct_sd_{tr}", f"Win% SD across teams, {tr}", f"win_pct_sd_{tr}", f"win_pct_sd_by_tier/{tr}", 4, gate=tr != "p4",
+             note="watch item 'P4 win% spread'" if tr == "p4" else "")
     bw = s["best_win_pct"]
     lo, hi = bw["range"]
     pad = k * se["best_win_pct"]
