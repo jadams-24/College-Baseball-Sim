@@ -364,3 +364,9 @@ maps need no drift check.
 Watch: a hitter's projected Contact falls 2 to 4 points for underclassmen, because the source's BABIP change is negative after the
 sophomore and junior seasons. It is the data's sign, and it reads oddly next to the other ratings: for Install 9A's development work.
 
+## Individual bench batters merged (2026-12-22, PR #24)
+
+CI's 40 seasons passed every gate and agreed with the committed reports except one row: P4's win% SD, .1119 against .1205 ± .0081 (floor .1124).
+Owner decision: merge, the miss is insignificant next to eight near-identical bench bats. The row is a watch item (CLAUDE.md, Phase 7).
+The committed reports are still the run before this change; CI's run agrees with them within sampling error. Regenerate them with the next
+engine change that needs it.
