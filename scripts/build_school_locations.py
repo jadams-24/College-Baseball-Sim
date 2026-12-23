@@ -38,6 +38,10 @@ EXPAND = [(r"\bSt\.", "State"), (r"\bSo\.", "Southern"), (r"\bMich\.", "Michigan
 OVERRIDES = {
     # 2026-10-08: two name matches found wrong against EADA's Division I list (Florida College, North Florida College)
     "Florida": ("=University of Florida", "FL"), "North Florida": ("=University of North Florida", "FL"),
+    # 2026-12-22: matched Georgia College & State University (Milledgeville), a Division II school in the same state
+    "Georgia": ("=University of Georgia", "GA"),
+    # 2026-12-22: matched Rhode Island College (Providence), Division III
+    "Rhode Island": ("=University of Rhode Island", "RI"),
     "Alcorn": ("Alcorn State", "MS"), "Missouri": ("University of Missouri-Columbia", "MO"), "Air Force": ("Air Force Academy", "CO"),
     "Hawaii": ("University of Hawaii at Manoa", "HI"), "The Citadel": ("Citadel", "SC"), "LMU (CA)": ("Loyola Marymount", "CA"),
     "Milwaukee": ("=University of Wisconsin-Milwaukee", "WI"), "Pittsburgh": ("University of Pittsburgh-Pittsburgh", "PA"),

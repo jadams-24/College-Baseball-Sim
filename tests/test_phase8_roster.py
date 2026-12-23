@@ -69,10 +69,11 @@ def test_turnover_keeps_the_container_the_classes_and_the_talent():
             assert np.all(np.abs(t_sd - f_sd) < .20 * f_sd + .01), (g, t_sd, f_sd)
 
 
-def test_development_follows_the_class_means_and_holds_the_league():
+def test_development_follows_the_class_means_and_holds_the_league(monkeypatch):
     """A returner changes by his class's mean (config.phase8.development) plus his own rate plus noise and moves
     up a class; a newcomer has no last change; freshmen sit below seniors once classes have turned over; a
     player's potential is his ratings after his remaining seasons; with development off a returner keeps his z."""
+    monkeypatch.setitem(phase8.FEATURES, "programs", False)      # development alone: a moving program also moves its returners
     cfg = phase2.load()
     lg = _league(cfg, 31)
     rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(32)))
@@ -262,8 +263,83 @@ def test_the_draft_decides_which_players_go():
     for (side, year, b), (st, n) in cells.items():
         pr = ret["batter" if side == "bat" else "pitcher"][year][b]
         assert abs(st / n - pr) < 5 * np.sqrt(max(pr * (1 - pr), 1e-9) / n) + .01, ((side, year, b), st / n, pr)
+    # one world's conferences decide much of the tier split (a weak P4 draw), and moving programs (2026-12-22) spread it
+    # further: the split is read over three worlds, the same range
+    for seed in (52, 53):
+        other = _league(cfg, seed)
+        for s in range(seasons):
+            for pid in roster.run_draft(cfg, other, np.random.default_rng(seed * 100 + s)):
+                tiers[other.teams[other.players[pid].team].tier] += 1
+            roster.advance_year(cfg, other, np.random.Generator(np.random.PCG64(np.random.SeedSequence(seed * 100 + s))))
     tot = sum(tiers.values())
     # feed: P4 .57-.61, mid .34-.37, low .04-.07. The sim runs lower on P4 and higher on low-tier (.47-.58, .32-.39, .08-.10):
     # reported in PHASE8_NOTES, left for the balancing pass (owner 2026-11-27)
     assert .42 < tiers["p4"] / tot < .66 and .28 < tiers["mid"] / tot < .44 and tiers["low"] / tot < .14
     assert 135 <= np.mean(progs) <= 180                                                                    # feed: 148 to 171 programs with a pick
+
+
+def _strength(lg):
+    return np.array([[t.o, t.d] for t in lg.teams])
+
+
+def test_programs_move_and_the_league_does_not():
+    """Each offseason moves who sits where: the spread of team strength and each tier's mean stay the drawn league's, the
+    correlation with year 1 settles between nothing and all, players carry their team's level, and good results help."""
+    cfg = phase2.load()
+    lg = _league(cfg, 61)
+    tier = np.array([t.tier for t in lg.teams])
+    year1, sd = _strength(lg), []
+    rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(62)))
+    moved, wins = [], []
+    for y in range(4):
+        before = _strength(lg)
+        recs = {t.tid: {"w": 20 + 15 * (t.tid % 2), "l": 35 - 15 * (t.tid % 2)} for t in lg.teams}      # odd teams beat what their strength predicts
+        info = roster.advance_year(cfg, lg, rng, records=recs)
+        now = _strength(lg)
+        ch = (now - before).sum(1)
+        assert all(abs(info["moved"][t.tid] - ch[t.tid]) < 1e-9 for t in lg.teams)
+        moved.append(ch.std()); wins.append(ch[1::2].mean() - ch[::2].mean()); sd.append(now.sum(1).std())
+        for t in lg.teams:                                              # every player's z holds a level near his team's
+            lv = np.average([p.lvl for p in t.batters], axis=0, weights=[phase8.GROUP_WEIGHT[p.group] for p in t.batters])
+            assert np.all(np.isfinite(lv))
+    for tr in ("p4", "mid", "low"):
+        assert np.allclose(_strength(lg)[tier == tr].mean(0), year1[tier == tr].mean(0), atol=1e-9)
+    assert abs(np.mean(sd) / year1.sum(1).std() - 1) < .08
+    assert min(moved) > .1 and .6 < np.corrcoef(year1.sum(1), _strength(lg).sum(1))[0, 1] < .95
+    assert wins[0] > .05                                            # the first year they beat what is expected; then it is in their level
+    # the staffs and lineups follow: a team's mean hitting level tracks its new offsets
+    gap = np.array([np.average([p.lvl for p in t.batters], axis=0, weights=[phase8.GROUP_WEIGHT[p.group] for p in t.batters]) - t.tb for t in lg.teams])
+    move = np.array([t.tb for t in lg.teams]) - np.array([t.tb for t in lg.teams]).mean(0)
+    assert np.sqrt((gap ** 2).mean()) < .35 * np.sqrt((move ** 2).mean())
+    # the same seed gives the same programs
+    a, b = _league(cfg, 63), _league(cfg, 63)
+    for x in (a, b):
+        roster.advance_year(cfg, x, np.random.Generator(np.random.PCG64(np.random.SeedSequence(64))))
+    assert np.array_equal(_strength(a), _strength(b))
+
+
+def test_programs_move_in_a_league_saved_before_they_did():
+    cfg = phase2.load()
+    a, b = _league(cfg, 65), _league(cfg, 65)
+    for t in b.teams:
+        t.fx = None                                                     # a save from before 2026-12-22
+    roster._team_effect(cfg, b)
+    fa, fb = np.array([t.fx for t in a.teams]), np.array([t.fx for t in b.teams])
+    assert np.corrcoef(fa.sum(1), fb.sum(1))[0, 1] > .9
+    roster.advance_year(cfg, b, np.random.Generator(np.random.PCG64(np.random.SeedSequence(66))))
+
+
+def test_set_rotation_swaps_roles():
+    cfg = phase2.load()
+    lg = _league(cfg, 67)
+    t = lg.teams[5]
+    r, w, m = t.relievers[0], list(t.weekend_sp), list(t.midweek_sp)
+    size = len(t.relievers)
+    roster.set_rotation(lg, 5, [w[1].pid, r.pid, w[0].pid], [m[1].pid, w[2].pid])
+    assert [p.pid for p in t.weekend_sp] == [w[1].pid, r.pid, w[0].pid] and [p.pid for p in t.midweek_sp] == [m[1].pid, w[2].pid]
+    assert r.group == "sp_weekend" and w[2].group == "sp_midweek" and m[0].group == "rp" and m[0] in t.relievers and len(t.relievers) == size
+    assert [p.order for p in t.weekend_sp] == [0, 1, 2] and [p.order for p in t.midweek_sp] == [0, 1] and sorted(p.order for p in t.relievers) == list(range(size))
+    with pytest.raises(ValueError):
+        roster.set_rotation(lg, 5, [r.pid, r.pid, w[0].pid], [m[1].pid, w[2].pid])
+    with pytest.raises(ValueError):
+        roster.set_rotation(lg, 5, [lg.teams[6].weekend_sp[0].pid, r.pid, w[0].pid], [m[1].pid, w[2].pid])

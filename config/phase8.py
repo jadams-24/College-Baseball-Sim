@@ -9,6 +9,7 @@ FEATURES = {"classes": True,
             "development": True,
             "camp": True,
             "draft": True,
+            "programs": True,
             "money": True}              # program.money: the money pools (bookkeeping only); classes: every player carries a class year on the five-year clock (engine.roster)
 
 
@@ -289,3 +290,35 @@ SCH_STEP = 0.05
 REV_TOP, REV_WEIGHT = 8, 1.0 # revenue share to the best REV_TOP players, proportional to exp(REV_WEIGHT x z)
 NIL_TOP, NIL_WEIGHT = 10, 1.2  # NIL commitments to the best NIL_TOP players, proportional to exp(NIL_WEIGHT x z)
 NIL_COMMIT = 0.8             # share of the collective's capacity committed to players; the rest is its reserve
+
+
+# ---- programs that move (engine.roster move_programs): owner go-ahead 2026-12-22 (Install 8B) -------------------------
+# A team's own part of (o, d), beyond its tier and conference, is split into a lasting part (PROGRAM_LASTING of its
+# variance: tradition, place, money) and a form that carries over PROGRAM_CARRY a year. Each year's new form is drawn
+# from the tier's fitted team covariance (config.phase2 team_draw), so the league mean and the spread by tier stay the
+# calibrated ones and only who sits where changes.
+# Fitted to the year-to-year correlation of D1 win pct on the scoreboards 2017-2019 and 2022-2025 (282 schools in all
+# seven seasons; bootstrap SE over schools): .59, .52, .46, .40, .42, .41, .41, .37 at 1 to 8 years apart (SE .026,
+# .031, .035, .041, .037, .037, .040, .054), through a win-pct model of the engine's own seasons. Before: about .73 at
+# every distance. scripts/check_programs.py measures it on the full sim.
+PROGRAM_LASTING = 0.35
+PROGRAM_CARRY = 0.25
+# Last season's results against what the team's strength predicts (a z-score within the tier) are this share (a
+# correlation) of the new form's draw toward a better team; the rest is chance.  GUESS: recruiting replaces most of it (Phase 9).
+PROGRAM_RESULTS = 0.35
+# How much each role group weighs in a team's level: mean PA per regular and bench batter, mean BF per weekend starter,
+# midweek starter and reliever, in the engine's own seasons (seed 101, year 5), as shares of the side's most-used group.
+GROUP_WEIGHT = {"regular": 1.0, "bench": 0.24, "sp_weekend": 1.0, "sp_midweek": 0.55, "rp": 0.32}
+# The share of the gap between a returner's level and the program's new one that he makes up in the offseason (a program
+# on the rise develops its players).  GUESS.
+PROGRAM_RETURNERS = 0.5
+# Newcomers carry the rest of the team's change of level, so they arrive beyond it by the
+# returners' weight over theirs, at most this ratio.  GUESS (a team with few openings turns more slowly).
+PROGRAM_CATCH_UP_MAX = 2.0
+# After an offseason a returning reliever takes the last weekend starter's job when he is better by this many logits of
+# K - BB - HR talent (one move a team a year; about 85 of the 307 teams make one). A lower bar widens the starters' spread past the drawn league's.  GUESS.
+ARM_MARGIN = 0.75
+# The cuts keep better, so older, players than the class mix is solved for: sophomores and seniors ran 2 points short and
+# juniors 3 over the 2025 rosters' shares. Each year's newcomer mix takes back this part of the running error.  GUESS (the
+# speed; the target is the rosters' shares).
+CLASS_CORRECTION = 0.5
