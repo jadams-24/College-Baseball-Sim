@@ -704,3 +704,11 @@ button.danger:hover:not(:disabled) { background: linear-gradient(180deg, #E0404E
 .tbl.camp tr.cutrow td { opacity: .55; text-decoration: line-through; }
 .tbl.camp tr.cutrow td:first-child, .tbl.camp tr.cutrow td:nth-child(2) { opacity: 1; text-decoration: none; }
 .btn-sm.danger { background: var(--bad); color: #fff; border-color: transparent; }
+/* the Budget screen (Phase 8 money pools) */
+.pools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 12px; }
+.pools .panel { margin: 0; }
+.pools .big { font: 700 28px/1.1 var(--font-head); margin-bottom: 6px; }
+.pools .small { font-size: 12px; margin-top: 4px; }
+.mbar { height: 8px; border-radius: 2px; background: var(--panel3); border: 1px solid var(--line2); overflow: hidden; margin: 4px 0 6px; }
+.mbar i { display: block; height: 100%; background: var(--stat); }
+@media (max-width: 900px) { .pools { grid-template-columns: 1fr; } }
