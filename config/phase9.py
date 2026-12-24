@@ -110,7 +110,7 @@ CAMP_WALKONS = 3                 # extra walk-ons a side in the user's camp, the
 CONVERT_COST = 5.0               # rating points of glove lost by a player moved to a position nobody is left to play.  GUESS
 # Recruited rosters give their best arms and bats more of the work than drawn ones, which moved the league's strikeouts, walks and
 # homers a little in whole seasons (12-year runs, reports/programs.md): the talent target is lowered by this much, logit per rate, each side
-TALENT_OFFSET = {"K": -0.025, "BB": -0.020, "HR": -0.020}
+TALENT_OFFSET = {"K": -0.025, "BB": -0.028, "HR": -0.055}
 POOL_CORRECTION = 0.7            # share of last year's miss of the league's talent level taken into the next pool.  GUESS (the speed; the target is the calibrated league)
 
 # ---- names -------------------------------------------------------------------------------------------------------------------
