@@ -63,11 +63,11 @@ RECRUIT_CAP = 40                 # most hours on one recruit in a week.  GUESS
 MAX_TARGETS = 35
 # action -> hours, points of interest at a perfect fit, share of the rating fog it clears, chance it reveals a priority.  GUESS, all
 ACTIONS = {
-    "message": {"label": "Message", "hours": 4, "points": 0.10, "fog": 0.00, "reveal": 0.25, "tip": "Texts and DMs. Cheap, small, and you may learn what he wants."},
-    "call": {"label": "Phone call", "hours": 8, "points": 0.20, "fog": 0.00, "reveal": 0.60, "tip": "A steady push that usually reveals one of his priorities."},
-    "scout": {"label": "Watch him play", "hours": 10, "points": 0.05, "fog": 0.45, "reveal": 0.10, "tip": "Send a coach. Narrows his rating ranges a lot."},
-    "pitch": {"label": "Pitch your program", "hours": 16, "points": 0.60, "fog": 0.05, "reveal": 0.30, "tip": "Sell one strength. Big if it is something he cares about and you are good at it, wasted if not."},
-    "visit": {"label": "Official visit", "hours": 30, "points": 1.50, "fog": 0.15, "reveal": 1.00, "tip": "Once per recruit, from week 4. Your biggest move. How good it is depends on how well you fit him."},
+    "message": {"label": "Message", "hours": 4, "points": 0.13, "fog": 0.00, "reveal": 0.25, "tip": "Texts and DMs. Cheap, small, and you may learn what he wants."},
+    "call": {"label": "Phone call", "hours": 8, "points": 0.27, "fog": 0.00, "reveal": 0.60, "tip": "A steady push that usually reveals one of his priorities."},
+    "scout": {"label": "Watch him play", "hours": 10, "points": 0.07, "fog": 0.45, "reveal": 0.10, "tip": "Send a coach. Narrows his rating ranges a lot."},
+    "pitch": {"label": "Pitch your program", "hours": 16, "points": 0.80, "fog": 0.05, "reveal": 0.30, "tip": "Sell one strength. Big if it is something he cares about and you are good at it, wasted if not."},
+    "visit": {"label": "Official visit", "hours": 30, "points": 2.00, "fog": 0.15, "reveal": 1.00, "tip": "Once per recruit, from week 4. Your biggest move. How good it is depends on how well you fit him."},
 }
 VISIT_WEEK = 4                   # visits open in this week of the high-school board (any round of the portal)
 STALE = 0.85                     # each further week of the same action on the same recruit is worth this much of the last.  GUESS

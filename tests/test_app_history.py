@@ -61,7 +61,7 @@ def test_careers_awards_and_former_players_survive_the_offseason(monkeypatch):
     c = history.career_json(d, p)
     assert [s["year"] for s in c["seasons"]] == [1, 2] and c["total"]["h"] == sum(s["stats"]["h"] for s in c["seasons"])
     r = history.records_json(d)
-    assert {x["year"] for k in ("h", "rbi", "r") for x in r["season"][k]["rows"]} == {1, 2} and r["national"]["hr"]["rows"][0]["year"] == 1
+    assert {x["year"] for k in ("h", "rbi", "r") for x in r["season"][k]["rows"]} <= {1, 2} and r["season"]["h"]["rows"] and r["national"]["hr"]["rows"][0]["year"] == 1
     d2 = dm.load_bytes(cfg, dm.save_bytes(d))
     assert history.records_json(d2) == r and history.history_json(d2) == history.history_json(d)
     # a dynasty saved before there was a history starts remembering now

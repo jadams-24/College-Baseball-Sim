@@ -68,9 +68,13 @@ def coach(b) -> None:
     from statistics import NormalDist
     from program.recruiting import CAT, MINE
     n = len(b.players)
-    nd = getattr(b, "_z", None)
-    if nd is None:
-        nd = b._z = np.array([NormalDist().inv_cdf(1 - (r - 0.5) / n) for r in b.rank]) * 0.9
+    if getattr(b, "_err", None) is None:
+        b._err = np.random.Generator(np.random.PCG64(b.seed % 2 ** 32)).standard_normal(n)
+        b._z = np.array([NormalDist().inv_cdf(1 - (r - 0.5) / n) for r in b.rank]) * 0.9
+    # his own read of the rating ranges (each one's center is off by FOG_ERROR half-widths; a few ratings average it out), with the service's rank
+    sd = c9.FOG_ERROR * np.maximum(c9.FOG_MIN, c9.FOG[b.kind] * (1 - b.clear)) / 10 / 3 ** 0.5
+    wt = c9.SERVICE_NOISE ** 2 / (c9.SERVICE_NOISE ** 2 + sd ** 2)
+    nd = wt * (b.v + sd * b._err) + (1 - wt) * b._z
     t = b.total().copy()
     t[:, MINE] += c9.OFFER_POINTS * ~b.offered[:, MINE]
     left = b.weeks - b.week
@@ -101,6 +105,12 @@ def coach(b) -> None:
     for i in sorted(pick, key=lambda i: -worth[i] * (1 + short[i])):
         known = [CAT[b.top[i, k]] for k in range(3) if b.known[i, k]] or ["proximity", "playing_time"]
         cat = max(known, key=lambda c: b.fit(i, c))
+        if b.clear[i] < 0.3 and b.week < b.weeks / 2:
+            try:
+                b.order(i, ["scout", "call"], cat)
+                continue
+            except ValueError:
+                pass
         tries = (["visit"], ["pitch", "call"], ["pitch"], ["call"]) if short[i] > 0 or b.week + 2 >= b.weeks else (["visit"], ["call"], ["message"])
         for acts in tries:
             try:
