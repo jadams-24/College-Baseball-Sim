@@ -40,3 +40,5 @@ class during the season and one transfer portal after Omaha. The user has the sa
 - Potential is shown as a wider range the more seasons a player has left. The recruit pools are drawn a little narrower, because careers now spread talent by themselves.
 - After the offseason the news names the user's biggest breakouts and steps back.
 - Glove, arm and stamina keep about the size of change they had (no data).
+
+**Long run (2 dynasties x 12 years, `reports/programs.md`).** Win pct correlation .61 one year apart and .35 eight years apart (real .59 and .37); 11 different champions in 12 years in each; runs per game 6.65 to 6.92, settled from year 5. `POOL_CORRECTION` is .15: at .7 the pools overshot and homers and runs cycled.
