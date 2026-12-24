@@ -106,7 +106,7 @@ CLASS_MAX = 14                   # most high-school commitments a program can ta
 
 # ---- arrivals and the roster --------------------------------------------------------------------------------------------------
 WALK_ON = 0.6                    # a walk-on (an unfilled spot) is drawn this many SDs of talent below an average newcomer.  GUESS
-CAMP_WALKONS = 1                 # extra walk-ons a side in the user's camp, so there is always a decision
+CAMP_WALKONS = 3                 # extra walk-ons a side in the user's camp, the size of the old camp (config.phase8 CAMP_EXTRA): cuts always bind
 CONVERT_COST = 5.0               # rating points of glove lost by a player moved to a position nobody is left to play.  GUESS
 POOL_CORRECTION = 0.7            # share of last year's miss of the league's talent level taken into the next pool.  GUESS (the speed; the target is the calibrated league)
 

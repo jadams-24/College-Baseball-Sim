@@ -53,8 +53,11 @@ def test_careers_awards_and_former_players_survive_the_offseason(monkeypatch):
     assert j["program"][0]["year"] == 1 and j["movers"]["mine"]["tid"] == TID and len(j["alumni"]) == len(a["alumni"])
     assert np.std([t.o + t.d - strength[t.tid] for t in d.league.teams]) > .1      # the programs moved
     # the next season adds a second line to a returning regular, and the records hold both years
-    d.advance("day", False); d.advance("day", False)
-    p = next(p for p in d.team.batters if p.uid in line and d.bstats[p.pid][0] > 0)
+    back = []
+    while not back:                                                              # until a returning batter has played
+        d.advance("day", False)
+        back = [p for p in d.team.batters if p.uid in line and d.bstats[p.pid][0] > 0]
+    p = back[0]
     c = history.career_json(d, p)
     assert [s["year"] for s in c["seasons"]] == [1, 2] and c["total"]["h"] == sum(s["stats"]["h"] for s in c["seasons"])
     r = history.records_json(d)
