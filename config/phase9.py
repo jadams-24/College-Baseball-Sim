@@ -46,12 +46,12 @@ IN_STATE_BONUS = 0.20            # GUESS, same fit
 
 # ---- interest points ----------------------------------------------------------------------------------------------------
 APPEAL = 5.0                     # points from the grade card at a perfect fit.  GUESS
-LEVEL_UP, LEVEL_FREE = 5.0, 0.08    # points lost per squared step when the program is below his level by more than LEVEL_FREE
-LEVEL_DOWN = 5.0                # the same for a program well above his level: it is not looking at him
-LEVEL_MIX = 0.35                 # a program's level: this much its present team, the rest its lasting name (tradition, conference, brand, facilities).  GUESS
-STAFF_LEVEL, STAFF_CARRY = 0.35, 0.60       # an AI staff's selling: SDs of level it is worth, and its carry-over a year.  GUESS, fitted to the spread within tiers
+LEVEL_UP, LEVEL_FREE = 8.0, 0.08    # points lost per squared step when the program is below his level by more than LEVEL_FREE
+LEVEL_DOWN = 8.0                # the same for a program well above his level: it is not looking at him
+LEVEL_MIX = 0.20                 # a program's level: this much its present team, the rest its lasting name (tradition, conference, brand, facilities).  GUESS
+STAFF_LEVEL, STAFF_CARRY = 0.80, 0.20       # an AI staff's selling: SDs of level it is worth, and its carry-over a year.  GUESS, fitted to the spread within tiers
 LEVEL_RANGE = 0.7                # how far apart the levels of the best and worst programs' usual recruits are, as a share of the whole class
-GRADE_RANGE = 0.30                # how far a grade card's extremes move a recruit, against distance and playing time.  GUESS (both fitted to the spread of team strength)
+GRADE_RANGE = 0.17                # how far a grade card's extremes move a recruit, against distance and playing time.  GUESS (both fitted to the spread of team strength)
 REP_CARRY = 0.85                 # a program's tradition: this much of last year's, the rest its latest season.  GUESS
 NAME_FOLLOWS = 0.8               # how much of a move in tradition its brand, facilities, atmosphere and draft development make with it.  GUESS (Phase 11 replaces it)
 CANDIDATES = 8                   # schools on a recruit's list (the user's school can always join it).  GUESS
@@ -108,6 +108,9 @@ CLASS_MAX = 14                   # most high-school commitments a program can ta
 WALK_ON = 0.6                    # a walk-on (an unfilled spot) is drawn this many SDs of talent below an average newcomer.  GUESS
 CAMP_WALKONS = 3                 # extra walk-ons a side in the user's camp, the size of the old camp (config.phase8 CAMP_EXTRA): cuts always bind
 CONVERT_COST = 5.0               # rating points of glove lost by a player moved to a position nobody is left to play.  GUESS
+# Recruited rosters give their best arms and bats more of the work than drawn ones, which moved the league's strikeouts, walks and
+# homers a little in whole seasons (12-year runs, reports/programs.md): the talent target is lowered by this much, logit per rate, each side
+TALENT_OFFSET = {"K": -0.025, "BB": -0.020, "HR": -0.020}
 POOL_CORRECTION = 0.7            # share of last year's miss of the league's talent level taken into the next pool.  GUESS (the speed; the target is the calibrated league)
 
 # ---- names -------------------------------------------------------------------------------------------------------------------

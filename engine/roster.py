@@ -1000,7 +1000,8 @@ def apply_recruited(cfg, league, plan: dict, arrivals: dict, walk_ons: list, rng
         for p in t.batters + _staff(t):
             if p.uid in arrived:
                 out["arrived"][p.year] += 1
-    now, want, sh = talent_means(league), recruited_fit()["mean"], league.pool_shift
+    off = np.array([c9.TALENT_OFFSET.get(k, 0.0) for k in RATES])
+    now, want, sh = talent_means(league), {k: v + off for k, v in recruited_fit()["mean"].items()}, league.pool_shift
     share = (out["arrived"]["Fr"] + sum(out["arrived"][c] for c in CLASSES[1:])) / len(league.players)
     for side in ("bat", "pit"):                                          # the next pools make up what this league is short
         sh[side] = sh[side] + c9.POOL_CORRECTION * (want[side] - now[side])
