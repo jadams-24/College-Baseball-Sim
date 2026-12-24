@@ -52,11 +52,12 @@ def test_a_shortstop_at_first_and_a_first_baseman_at_short():
     assert positions.mean_value(cfg, "rf") > positions.mean_value(cfg, "ss") > positions.mean_value(cfg, "c")
 
 
-def test_development_spreads_as_far_as_the_setting_says():
+def test_development_spreads_as_far_as_the_setting_says(monkeypatch):
     cfg = phase2.load()
     L = _league(6)
     plan = {p.pid: {"stays": p.year != "5th", "reason": None, "bucket": "t2", "p": 1.0, "draft": None} for p in L.players}
     before = {p.uid: (dict(p.ratings), p.year) for p in L.players}
+    monkeypatch.setattr(phase8, "DRAWN_DEV", 1.0)                                      # the recruited offseason's share
     roster.apply_offseason(cfg, L, plan, np.random.Generator(np.random.PCG64(np.random.SeedSequence(3))))
     ch = {}
     for p in L.players:

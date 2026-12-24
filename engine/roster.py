@@ -473,15 +473,15 @@ def advance_year(cfg, league, rng, usage=None, records=None) -> dict:
     return apply_offseason(cfg, league, plan, np.random.Generator(np.random.PCG64(s_apply)), records=records)
 
 
-def _develop(scale, p, cmean, ysd, tools, ynoise: float, devr) -> None:
-    """One offseason of a player who was in Division I last season: his class's mean gain, his own rate and noise."""
+def _develop(scale, p, cmean, ysd, tools, ynoise: float, devr, own: float = 1.0) -> None:
+    """One offseason of a player who was in Division I last season: his class's mean gain, his own rate (times `own`) and noise."""
     noise = ysd[p.side] * devr.standard_normal(len(RATES))
     before = dict(p.ratings)
-    _set_z(scale, p, np.asarray(p.z, float) + cmean[p.side][p.year] + (p.dev if getattr(p, "dev", None) is not None else 0.0) + noise)
+    _set_z(scale, p, np.asarray(p.z, float) + cmean[p.side][p.year] + (own * p.dev if getattr(p, "dev", None) is not None else 0.0) + noise)
     own_t = getattr(p, "dev_tools", None) or {}
     for k in sorted(phase8.DEV_TOOLS):
         if k in p.ratings:
-            tools.add(p, k, phase8.DEV_TOOLS[k][p.year] + own_t.get(k, 0.0) + ynoise * phase8.DEV_TOOL_SPREAD[k] * float(devr.standard_normal()))
+            tools.add(p, k, phase8.DEV_TOOLS[k][p.year] + own * own_t.get(k, 0.0) + ynoise * phase8.DEV_TOOL_SPREAD[k] * float(devr.standard_normal()))
     p.last_dev = {k: float(p.ratings[k] - before[k]) for k in p.ratings if k != "hold"}
 
 
@@ -524,14 +524,14 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=(), records=None
     dev_on = phase8.on("development")
     devr = np.random.Generator(np.random.PCG64(s_dev))
     cmean = {side: _class_mean(side) for side in ("bat", "pit")}
-    ysd = {side: _dev_sd(scale, side, "year") for side in ("bat", "pit")}
-    tools, ynoise = _Tools(scale), phase8.DEV_SD_POINTS["year"]
+    ysd = {side: phase8.DRAWN_DEV * _dev_sd(scale, side, "year") for side in ("bat", "pit")}
+    tools, ynoise = _Tools(scale), phase8.DRAWN_DEV * phase8.DEV_SD_POINTS["year"]
     for p in league.players:
         if p.pid in going:
             left_year[p.pid] = p.year
         else:
             if dev_on:                                                   # a returner's season-to-season change
-                _develop(scale, p, cmean, ysd, tools, ynoise, devr)
+                _develop(scale, p, cmean, ysd, tools, ynoise, devr, phase8.DRAWN_DEV)
             p.year = CLASSES[CLASSES.index(p.year) + 1]
             out["returned"] += 1
     # the newcomers' class mix, by tier: in proportion to each class's shortfall against the rosters' shares once
@@ -628,7 +628,7 @@ def _arrive(n, dev_on: bool, cmean: dict, tools) -> None:
     """A transfer arrives with his earlier seasons' gains."""
     if dev_on and n.year != CLASSES[0]:
         k = CLASSES.index(n.year)
-        own = n.dev if getattr(n, "dev", None) is not None else 0.0
+        own = phase8.DRAWN_DEV * n.dev if getattr(n, "dev", None) is not None else 0.0
         n.z = np.asarray(n.z, float) + sum(cmean[n.side][c] + own for c in CLASSES[:k])
         own_t = getattr(n, "dev_tools", None) or {}
         for tk in sorted(phase8.DEV_TOOLS):

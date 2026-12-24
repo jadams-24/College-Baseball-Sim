@@ -174,6 +174,9 @@ DEV_TOOL_SPREAD = {"glove": 0.5, "arm": 0.5, "stamina": 0.5, "speed": 0.1}     #
 # raised from a guessed 1.8 on 2026-12-24). The lower one is used.
 DEV_SD_POINTS = {"potential": 2.0,    # SD across players of a player's own yearly gain, fixed for his career (his potential).  GUESS: how the 5 points split between the two
                  "year": 4.5}         # SD of one offseason's luck around it
+# A league without recruiting (engine.roster apply_offseason: tests and reports; no dynasty since 2026-12-24) keeps the smaller spread
+# its newcomers were balanced for: this share of DEV_SD_POINTS.
+DRAWN_DEV = 0.35
 POTENTIAL_BAND = 4                    # display: a potential rating is shown as a range of +- this many points x the square root of his seasons left: booms and busts
 _DEV = None
 
