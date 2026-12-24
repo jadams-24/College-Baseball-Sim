@@ -53,6 +53,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app import dynasty as dyn_mod
+from app import recruiting as rec_mod
 from app.dynasty import game_venue
 from app import identity, schools
 
@@ -669,6 +670,86 @@ def offseason(did: str):
             return dyn_mod.camp_json(d) if d.camp_open() else {"players": [], "need": {"bat": 0, "pit": 0}, "done": True}
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+# ---- recruiting and the portal (app/recruiting.py) ----------------------------------------------------------------
+class WorkIn(BaseModel):
+    kind: str = "hs"
+    i: int
+    what: str = "work"                   # work (acts, pitch), offer (sch, nil), withdraw, drop
+    acts: list[str] | None = None
+    pitch: str | None = None
+    sch: float = 0.0
+    nil: float = 0.0
+
+
+class AssistIn(BaseModel):
+    kind: str = "hs"
+    on: bool
+
+
+def _rec(did: str, fn, save: bool = True):
+    """Run a recruiting call under the engine lock; refused while a sim runs (the boards move with it)."""
+    d = _get(did)
+    if d.tid is None:
+        raise HTTPException(400, "pick a team first")
+    j = _store.jobs.get(did)
+    if save and j and j["running"] and j.get("kind") != "background":
+        raise HTTPException(409, "a sim is running")
+    try:
+        with _store.lock:
+            return fn(d)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/api/dynasties/{did}/recruiting")
+def recruiting_board(did: str, kind: str = "hs", view: str = "all", pos: str = "", stars: int = 0, state: str = "", q: str = "", sort: str = "rank", page: int = 0):
+    """A page of a recruiting board (kind hs or portal; view all, targets or class)."""
+    return _rec(did, lambda d: rec_mod.board_json(d, kind, view, pos, stars, state, q, sort, page), save=False)
+
+
+@router.get("/api/dynasties/{did}/recruiting/{kind}/{i}")
+def recruit_card(did: str, kind: str, i: int):
+    return _rec(did, lambda d: rec_mod.recruit_json(d, kind, i), save=False)
+
+
+@router.post("/api/dynasties/{did}/recruiting")
+def recruit_work(did: str, body: WorkIn):
+    """One order on a recruit. Returns his card."""
+    return _rec(did, lambda d: rec_mod.act(d, body.kind, body.i, body.what, body.acts, body.pitch, body.sch, body.nil))
+
+
+@router.post("/api/dynasties/{did}/recruiting/assist")
+def recruit_assist(did: str, body: AssistIn):
+    """Whether the staff works the hours the user leaves (on by default)."""
+    def go(d):
+        r = rec_mod.ensure(d)
+        if not r or not r.get(body.kind):
+            raise ValueError("the board is not open")
+        r[body.kind].assist = bool(body.on)
+        return {"assist": bool(body.on)}
+    return _rec(did, go)
+
+
+@router.post("/api/dynasties/{did}/portal/open")
+def portal_open(did: str):
+    """After Omaha: the leavers are final and the transfer portal opens. Returns the board."""
+    def go(d):
+        rec_mod.open_portal(d)
+        _autosave(did, d)
+        return rec_mod.board_json(d, "portal")
+    return _rec(did, go)
+
+
+@router.post("/api/dynasties/{did}/portal/week")
+def portal_week(did: str):
+    """One round of the portal."""
+    def go(d):
+        rec_mod.portal_week(d)
+        _autosave(did, d)
+        return rec_mod.board_json(d, "portal")
+    return _rec(did, go)
 
 
 @router.get("/api/dynasties/{did}/camp")

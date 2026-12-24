@@ -176,7 +176,7 @@ def _allocate(cfg, league, tid: int, z: dict, new: list) -> None:
     old = [p for p in ros if getattr(p, "money", None) is not None and id(p) not in new_ids]
     seed, info = league.money["seed"], schools()[tid]
     for p in new:
-        p.money = {"sch": 0.0, "rev": 0.0, "nil": 0.0, "in_state": _in_state(seed, p.uid, info["in_state_p"])}
+        p.money = {"sch": 0.0, "rev": 0.0, "nil": 0.0, "in_state": p.home[0] == info["state"] if getattr(p, "home", None) else _in_state(seed, p.uid, info["in_state_p"])}
     if not new:
         return
     # weights by rank within the team (league value orders them): the normal score of his rank on this roster

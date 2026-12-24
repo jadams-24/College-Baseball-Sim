@@ -1,0 +1,385 @@
+"""Recruiting in a dynasty (Phase 9, Install 9A): the high-school class week by week during the season, the transfer portal after
+Omaha, and what the Recruiting and Portal screens read. The rules are program/recruiting.py's; this file holds the boards in the
+dynasty (Dynasty.recruit), feeds the offseason, and turns true talent into the ranges a coach sees.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from app import schools
+from app.world import BAT_RATINGS, PIT_RATINGS, POS_LABEL, staff
+from config import phase8, phase9 as c9
+from program import recruiting as rc
+
+ROWS = 60                       # rows a page of the board
+LABEL = dict(schools.LABELS, playing_time="Playing Time", proximity="Proximity to Home")
+
+
+# ---- the boards in the dynasty -----------------------------------------------------------------------------------------------
+def active(d) -> bool:
+    return c9.on("recruiting") and d.tid is not None and getattr(d.league.teams[0], "tb", None) is not None and all(getattr(p, "year", "") for p in d.team.batters)
+
+
+def boards(d) -> dict | None:
+    r = getattr(d, "recruit", None)
+    return r if r and r["year"] == d.year else None
+
+
+def ensure(d) -> dict | None:
+    """This year's high-school board, made the first time it is needed. A dynasty saved before recruiting existed opens it in the
+    week it is in, with the weeks that are left."""
+    if not active(d) or d.camp_open():
+        return None
+    r = boards(d)
+    if r is None:
+        left = 1
+        if d.stage == "regular":
+            left = max(1, min(c9.HS_WEEKS, 1 + sum(1 for x in range(int(d.today) + 1, d.last_date() + 1) if x % 7 == 0)))
+        r = d.recruit = {"year": d.year, "hs": rc.hs_board(d.cfg, d.league, d.seed, d.year, d.tid, left), "portal": None}
+    if r["hs"].budget is None:
+        r["hs"].budget = budget(d)
+    return r
+
+
+def name_players(d) -> None:
+    """A new dynasty's players get full names from the same lists as recruits (the engine's drawn names are kept nowhere else)."""
+    rng = rc.stream(d.seed, 0, 5)
+    for p in d.league.players:
+        p.name = rc.new_name(rng)
+
+
+def _say(d, b, events: list) -> None:
+    for e in events:
+        p = b.players[e["i"]]
+        who = f"{b.stars[e['i']]}-star {pos_label(p)} {p.name} ({p.home[0]})"
+        if e["type"] == "commit":
+            d.news.append({"date": d.date_now(), "text": f"{who} commits to {d.tname(d.tid)}."})
+        elif e["type"] == "lost":
+            d.news.append({"date": d.date_now(), "text": f"{who} picks {d.tname(e['to'])} over you."})
+
+
+def week(d) -> None:
+    """One recruiting week (a Monday of the regular season)."""
+    r = ensure(d)
+    if r and not r["hs"].closed and r["hs"].week < r["hs"].weeks - 1:        # the last week is signing day, when the regular season ends
+        r["hs"].budget = budget(d)
+        _say(d, r["hs"], r["hs"].step())
+
+
+def sign_class(d) -> None:
+    """The regular season is over: signing day."""
+    r = ensure(d)
+    if r and not r["hs"].closed:
+        b = r["hs"]
+        b.budget = budget(d)
+        while not b.closed:
+            _say(d, b, b.step())
+        d.news.append({"date": d.date_now(), "text": f"Signing day: {b.signed_mine()} recruits sign with {d.tname(d.tid)}, class ranked #{class_rank(d, b)[d.tid]}."})
+
+
+def open_portal(d) -> dict:
+    """After Omaha: the leavers are final (no more persuading) and the portal opens."""
+    if d.stage != "done":
+        raise ValueError("the season is not over")
+    r = ensure(d)
+    if r is None:
+        raise ValueError("this dynasty has no recruiting")
+    if not r["hs"].closed:
+        sign_class(d)
+    if r["portal"] is None:
+        plan, kept = d.off_plan(), {pid for pid, ok in d.persuade.items() if ok}
+        need = rc.openings(d.league, plan, r["hs"].signees(), kept)
+        r["portal"] = rc.portal_board(d.cfg, d.league, d.seed, d.year, d.tid, rc.entrants(d.league, plan, kept), need)
+        r["portal"].budget = budget(d)
+    return r
+
+
+def portal_week(d) -> None:
+    r = boards(d)
+    if not r or r["portal"] is None:
+        raise ValueError("the portal is not open")
+    _say(d, r["portal"], r["portal"].step())
+
+
+def finish(d, plan: dict, kept: set, rng, records: dict) -> dict:
+    """The offseason's arrivals (called by Dynasty.begin_offseason): both boards close and everyone reports."""
+    r = open_portal(d)
+    po, hs = r["portal"], r["hs"]
+    while not po.closed:
+        po.step()
+    for b in (hs, po):
+        for p in b.players:
+            if p is not None:
+                p.money = None
+        for i, o in b.offers.items():                                    # the offers he signed for are his deal
+            if b.to[i] == d.tid:
+                p = b.players[i]
+                p.money = {"sch": o["sch"], "rev": 0.0, "nil": o["nil"], "in_state": p.home[0] == rc.fixed()["state"][d.tid]}
+    went = {int(p.uid): int(po.to[i]) for i, p in enumerate(po.players) if p is not None and p.uid >= 0}
+    ranks = {"hs": class_rank(d, hs)[d.tid], "portal": class_rank(d, po)[d.tid]}
+    rc.season_over(d.league, records)
+    info = rc.run_offseason(d.cfg, d.league, plan, hs, po, rng, kept=kept, hold={d.tid})
+    info["class_rank"] = ranks
+    info["went"] = went
+    d.recruit = None
+    from app import history
+    a = history.of(d)["alumni"]
+    fix = []
+    for x in info["teams"][d.tid]["left"]:
+        t = went.get(int(x[0]))
+        why = x[5] if t is None else f"Transferred to {d.tname(t)}" if t >= 0 else "Left Division I"
+        fix.append((*x[:5], why))
+        if t is not None and int(x[0]) in a:
+            a[int(x[0])]["exit"] = why
+    info["teams"][d.tid]["left"] = fix
+    return info
+
+
+def budget(d) -> dict:
+    """What the user can promise newcomers: the pools less the deals of the players expected back (in season, each player's deal
+    times his odds of returning; after Omaha, the players who are staying) and, in the portal, less the signed class's."""
+    from app.dynasty import ensure_money
+    ensure_money(d)
+    m = d.league.money["teams"][d.tid]
+    ps = d.team.batters + staff(d.team)
+    if d.stage == "done":
+        plan = d.off_plan()
+        back = {p.pid: float((plan[p.pid]["stays"] or bool(d.persuade.get(p.pid))) and p.year != "5th") for p in ps}
+    else:
+        back = {k: v[0] for k, v in d.risk().items()}
+    sch = m["eq"] - sum(p.money["sch"] * back[p.pid] for p in ps if p.money)
+    nil = m["nil"] * phase8.NIL_COMMIT - sum(p.money["nil"] * back[p.pid] for p in ps if p.money)
+    r = boards(d)
+    if d.stage == "done" and r:
+        b = r["hs"]
+        for i in b.mine():
+            o = b.offers.get(i)
+            sch -= o["sch"] if o else float(b.ask[i])
+            nil -= o["nil"] if o else 0.0
+    return {"sch": round(max(sch, 0.0), 2), "nil": round(max(nil, 0.0), -2)}
+
+
+# ---- what the screens read -------------------------------------------------------------------------------------------------------
+def pos_label(p) -> str:
+    if p.side == "pit":
+        return ("LHP" if p.throws == "L" else "RHP")
+    return POS_LABEL.get(p.pos, p.pos.upper())
+
+
+def class_rank(d, b) -> dict:
+    """tid -> rank of its class: the sum of its best ten signees' star points."""
+    pts = {t.tid: 0.0 for t in d.league.teams}
+    per = {}
+    for i in np.nonzero(b.to >= 0)[0]:
+        per.setdefault(int(b.to[i]), []).append(1.6 ** float(b.stars[i]) * (1.0 + 0.5 * (1 - b.rank[i] / len(b.players))))
+    for t, x in per.items():
+        pts[t] = sum(sorted(x, reverse=True)[:10])
+    order = sorted(pts, key=lambda t: (-pts[t], t))
+    return {t: k + 1 for k, t in enumerate(order)}
+
+
+def _keys(p) -> list:
+    return [k for k in (BAT_RATINGS if p.side == "bat" else PIT_RATINGS) if k in p.ratings and k != "hold"]
+
+
+def ranges(b, i: int) -> dict:
+    """rating -> {"now": [lo, hi], "pot": [lo, hi]}: what the coach sees. The center is off the truth by a fixed error of his own
+    scouts, and the range closes in as they watch him."""
+    from engine import roster
+    p, clear = b.players[i], float(b.clear[i])
+    pot = roster.potential(p)
+    out = {}
+    for k, key in enumerate(_keys(p)):
+        def band(x, err, wide):
+            h = max(c9.FOG_MIN, c9.FOG[b.kind] * (1 - clear)) * wide
+            m = x + float(np.clip(err, -2, 2)) * c9.FOG_ERROR * h
+            return [int(np.clip(round(m - h), 20, 80)), int(np.clip(round(m + h), 20, 80))]
+        out[key] = {"now": band(p.ratings[key], b.err_now[i, k], 1.0), "pot": band(pot.get(key, p.ratings[key]), b.err_pot[i, k], c9.FOG_POTENTIAL)}
+    return out
+
+
+def _race(d, b, i: int) -> list:
+    """The schools in it, the leader first, each with its interest against the leader's (100)."""
+    t = b.total()[i]
+    c = b._counts()[i]
+    c[0] = True if b.to[i] == d.tid or b.offered[i, 0] or b.points[i, 0] > 0 or b.on_list[i] else False
+    top = t[c].max()
+    done = b.week / max(b.weeks, 1)
+    keep = 8 if done < 0.35 else 5 if done < 0.65 else 3
+    out = []
+    for j in sorted(np.nonzero(c)[0], key=lambda j: -t[j]):
+        s = int(b.cand[i, j])
+        out.append({"tid": s, "team": d.tname(s), "abbr": d.tabbr(s), "me": s == d.tid, "interest": int(round(100 * float(np.exp((t[j] - top) / 1.4)))), "offered": bool(b.offered[i, j])})
+    mine = [x for x in out if x["me"]]
+    cut = out[:keep]
+    return cut + [x for x in mine if x not in cut]
+
+
+def _stage(b, i: int) -> str:
+    if b.to[i] >= 0:
+        return "Signed" if b.closed else "Committed"
+    if b.closed:
+        return "Unsigned"
+    done = b.week / max(b.weeks, 1)
+    return "Open" if b.week == 0 else "Top 8" if done < 0.35 else "Top 5" if done < 0.65 else "Top 3"
+
+
+def row(d, b, i: int, race=None) -> dict:
+    p = b.players[i]
+    race = _race(d, b, i) if race is None else race
+    me = next((x for x in race if x["me"]), None)
+    r = ranges(b, i)
+    pl = b.plan.get(i)
+    return {"i": int(i), "name": p.name, "side": p.side, "pos": pos_label(p), "role": "" if p.side == "bat" else "Starter" if p.starter else "Reliever",
+            "hand": p.throws if p.side == "pit" else f"{p.bats}/{p.throws}", "year": "HS" if b.kind == "hs" else p.year,
+            "home": p.home[0], "miles": int(round(float(b.miles_me[i]), -1)), "stars": int(b.stars[i]), "rank": int(b.rank[i]),
+            "ratings": {k: v["now"] for k, v in r.items()}, "scouted": int(round(100 * float(b.clear[i]))),
+            "from": None if b.kind == "hs" else "Junior college" if p.uid < 0 else d.tname(p.team),
+            "stage": _stage(b, i), "leader": race[0] if race else None, "me": me, "place": next((k + 1 for k, x in enumerate(race) if x["me"]), None),
+            "to": None if b.to[i] < 0 else {"tid": int(b.to[i]), "team": d.tname(int(b.to[i])), "me": int(b.to[i]) == d.tid},
+            "offer": b.offers.get(i) and {"sch": b.offers[i]["sch"], "nil": b.offers[i]["nil"]}, "staff": bool(b.offered[i, 0]) and i not in b.offers and i not in b.plan,
+            "plan": pl and {"acts": pl["acts"], "pitch": pl["pitch"]}, "hours": sum(c9.ACTIONS[a]["hours"] for a in pl["acts"]) if pl else 0,
+            "wants": [LABEL[rc.CAT[b.top[i, k]]] if b.known[i, k] else None for k in range(3)]}
+
+
+def _my_need(d, b) -> list:
+    got = [0] * len(rc.BUCKETS)
+    for i in b.mine():
+        got[int(b.bucket[i])] += 1
+    names = {"C": "Catchers", "1B": "First basemen", "2B": "Second basemen", "3B": "Third basemen", "SS": "Shortstops", "OF": "Outfielders", "P": "Pitchers"}
+    return [{"key": k, "label": names[k], "need": int(b.start_need[d.tid, j]), "signed": got[j]} for j, k in enumerate(rc.BUCKETS)]
+
+
+def head(d, b) -> dict:
+    s, n = b.promised()
+    bud = b.budget or budget(d)
+    rank = class_rank(d, b)
+    return {"kind": b.kind, "week": int(b.week), "weeks": int(b.weeks), "closed": b.closed, "hours": {"total": b.my_hours(), "used": b.used_hours()}, "assist": b.assist,
+            "budget": {"sch": bud["sch"], "sch_used": round(s, 2), "nil": bud["nil"], "nil_used": round(n)}, "need": _my_need(d, b), "signed": b.signed_mine(), "class_max": c9.CLASS_MAX,
+            "class_rank": rank[d.tid] if (b.to == d.tid).any() else None, "targets": len(b.plan), "max_targets": c9.MAX_TARGETS, "visit_week": b.visit_week,
+            "actions": [{"key": k, "label": a["label"], "hours": a["hours"], "tip": a["tip"]} for k, a in c9.ACTIONS.items()], "cap": int(c9.RECRUIT_CAP * (c9.PORTAL_PACE if b.kind == "portal" else 1))}
+
+
+def board_json(d, kind: str = "hs", view: str = "all", pos: str = "", stars: int = 0, state: str = "", q: str = "", sort: str = "rank", page: int = 0) -> dict:
+    """A page of the board. view: all (still available), targets (the user's work, offers and his staff's), class (signed with him)."""
+    r = ensure(d) if d.stage != "done" else boards(d) or ensure(d)
+    b = r and r.get(kind)
+    if not b:
+        return {"open": False, "kind": kind}
+    n = len(b.players)
+    here = np.array([p is not None for p in b.players])
+    m = here.copy()
+    if view == "class":
+        m = b.to == d.tid
+    elif view == "targets":
+        m = np.zeros(n, bool)
+        m[list(b.plan) + list(b.offers)] = True
+        m |= b.offered[:, 0]
+        m &= (b.to < 0) | (b.to == d.tid)
+    else:
+        m = here & (b.to < 0) if not b.closed else m
+        if b.kind == "portal":
+            m &= np.array([p is not None and p.team != d.tid for p in b.players])
+    if pos:
+        want = {"C": {"c"}, "1B": {"1b"}, "2B": {"2b"}, "3B": {"3b"}, "SS": {"ss"}, "IF": {"1b", "2b", "3b", "ss"}, "OF": {"lf", "cf", "rf"}}
+        if pos in want:
+            m &= np.array([p is not None and p.side == "bat" and p.pos in want[pos] for p in b.players])
+        elif pos in ("P", "SP", "RP", "LHP"):
+            m &= np.array([p is not None and p.side == "pit" and (pos == "P" or (pos == "SP" and bool(p.starter)) or (pos == "RP" and not p.starter) or (pos == "LHP" and p.throws == "L")) for p in b.players])
+    if stars:
+        m &= b.stars >= int(stars)
+    if state:
+        m &= np.array([p is not None and p.home[0] == state.upper() for p in b.players])
+    if q:
+        m &= np.array([p is not None and q.lower() in p.name.lower() for p in b.players])
+    ids = np.nonzero(m)[0]
+    if sort == "near":
+        key = b.miles_me
+    elif sort == "interest":
+        t = b.total()
+        rest = np.where(np.arange(t.shape[1])[None, :] == 0, -np.inf, t).max(axis=1)
+        key = b.rank + 10000.0 * (t[:, 0] + c9.OFFER_POINTS * ~b.offered[:, 0] < rest - 1.0)      # the best players first among those within reach
+    else:
+        key = b.rank
+    ids = ids[np.argsort(np.asarray(key, float)[ids], kind="stable")]
+    if view == "targets":
+        ids = np.array(sorted(ids, key=lambda i: (0 if i in b.plan or i in b.offers else 1, b.rank[i])), int)
+    page = max(int(page), 0)
+    rows = [row(d, b, int(i)) for i in ids[page * ROWS:(page + 1) * ROWS]]
+    return dict(head(d, b), open=True, view=view, total=int(len(ids)), page=page, pages=int(np.ceil(len(ids) / ROWS)), rows=rows, states=sorted({p.home[0] for p in b.players if p is not None}))
+
+
+def recruit_json(d, kind: str, i: int) -> dict:
+    """One recruit's card: ranges now and projected, what he wants, the race, how each pitch would land, his asks."""
+    r = boards(d)
+    b = r and r.get(kind)
+    if not b or not 0 <= i < len(b.players) or b.players[i] is None:
+        raise ValueError("no such recruit")
+    p = b.players[i]
+    race = _race(d, b, i)
+    card = schools.report_card(d.tid, schools.omaha_grades(d.league.teams).get(d.tid))["grades"]
+    from config.report_cards import GRADES
+
+    def letter(v):
+        return GRADES[int(round((1 - float(np.clip(v, 0, 1))) * (len(GRADES) - 1)))]
+    known = {rc.CAT[b.top[i, k]] for k in range(3) if b.known[i, k]}
+    pitches = []
+    for k, cat in enumerate(rc.CAT):
+        g = letter(b.near_me[i]) if k == rc.PROX else letter(b.pt_me[i]) if k == rc.PT else letter(b.g[d.tid, k])
+        pitches.append({"key": cat, "label": LABEL[cat], "grade": g, "wants": cat in known, "rank": GRADES.index(g)})
+    pitches.sort(key=lambda x: (not x["wants"], x["rank"], x["label"]))
+    line = None
+    if p.uid >= 0 and kind == "portal":
+        from app.dynasty import _bat_stats, _pit_stats
+        line = _bat_stats(d.bstats[p.pid]) if p.side == "bat" else _pit_stats(d.pstats[p.pid])
+    b.budget = b.budget or budget(d)
+    sch, nil = b.promised()
+    mine = b.offers.get(i, {"sch": 0.0, "nil": 0.0})
+    left = {"sch": round(b.budget["sch"] - sch + mine["sch"], 2), "nil": round(b.budget["nil"] - nil + mine["nil"])}
+    return dict(row(d, b, i, race), ranges=ranges(b, i), race=race, pitches=pitches, ask={"sch": float(b.ask[i]), "nil": float(b.nil_ask[i])}, left=left, visited=bool(b.visited[i, 0]),
+                visits_open=b.week + 1 >= b.visit_week, line=line, passed=i in b.passed, done={a: b.done_acts.get((i, a), 0) for a in c9.ACTIONS}, steps=list(c9.OFFER_STEPS), head=head(d, b))
+
+
+def act(d, kind: str, i: int, what: str, acts=None, pitch=None, sch: float = 0.0, nil: float = 0.0) -> dict:
+    """The user's order on a recruit: work (weekly actions), offer, withdraw, drop."""
+    r = boards(d)
+    b = r and r.get(kind)
+    if not b:
+        raise ValueError("the board is not open")
+    if what == "work":
+        b.order(i, acts or [], pitch)
+        b.passed.discard(i)
+    elif what == "offer":
+        b.budget = budget(d)
+        b.offer(i, float(sch), float(nil))
+    elif what == "withdraw":
+        b._check(i)
+        if b.to[i] >= 0:
+            raise ValueError("he has committed")
+        b.withdraw(i)
+    elif what == "drop":
+        b.drop(i)
+    else:
+        raise ValueError("no such order")
+    return recruit_json(d, kind, i)
+
+
+def portal_state(d) -> str | None:
+    """After Omaha: None (no recruiting in this dynasty), "closed" (not open yet), "open", "done"."""
+    if not active(d) or d.stage != "done" or d.camp_open():
+        return None
+    r = boards(d)
+    po = r and r["portal"]
+    return "closed" if po is None else "done" if po.closed else "open"
+
+
+def hub_json(d) -> dict | None:
+    """The hub's recruiting card."""
+    r = boards(d)
+    if not active(d) or d.camp_open():
+        return None
+    if r is None:
+        return {"ready": False}
+    b = r["portal"] or r["hs"]
+    h = head(d, b)
+    return {"ready": True, "kind": b.kind, "week": h["week"], "weeks": h["weeks"], "closed": h["closed"], "hours": h["hours"], "signed": h["signed"], "need": sum(x["need"] for x in h["need"]), "class_rank": h["class_rank"], "targets": h["targets"]}

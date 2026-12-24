@@ -719,3 +719,32 @@ details.body > summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
 #rotation select { min-width: 220px; max-width: 100%; }
 /* tabs that are not built yet give their room to the school's name on all but wide screens */
 @media (max-width: 1560px) { .tb-tabs button:disabled { display: none; } }
+
+/* the Recruiting and Portal screens (2026-12-24) */
+.rec-strip { display: grid; grid-template-columns: repeat(4, minmax(130px, 1fr)) minmax(280px, 1.7fr); gap: 0; }
+.rec-strip > div { padding: 8px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rec-strip > div:last-child { border-right: none; }
+.rec-strip .k { color: var(--muted); font-size: 11px; } .rec-strip b.mono { font-size: 19px; }
+.rec-strip .mbar { margin: 2px 0; } .mbar i.over { background: var(--bad); } .mbar i.lead { background: var(--good); }
+.needs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0; }
+.need { background: var(--panel3); border-radius: 3px; padding: 4px 8px; font: 600 13px/1 var(--font-mono); color: var(--ink2); } .need b { color: var(--stat); } .need.ok b { color: var(--good); }
+.assist { font-size: 12px; color: var(--ink2); display: flex; align-items: center; gap: 6px; cursor: pointer; } .assist input { min-height: 0; }
+.rec-go { margin-top: var(--gap); } .rec-go .row { align-items: center; margin: 0; }
+.rec-grid { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: var(--gap); margin-top: var(--gap); align-items: start; }
+#rec-side { position: sticky; top: 8px; } .rec-card > .body { max-height: calc(100vh - 70px); overflow-y: auto; }
+.rec-card h3 { margin: 14px 0 6px; font-size: 14px; color: var(--stat); } .rec-card h3 .sub { font: 500 11px/1.2 var(--font-body); color: var(--muted); text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.rec-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px var(--pad); align-items: center; border-bottom: 1px solid var(--line); } .rec-filters input { width: 150px; }
+.rec-pages { display: flex; gap: 12px; align-items: center; justify-content: center; padding: 8px; }
+.tbl.rec tr[data-rec] { cursor: pointer; } .tbl.rec td { padding: 4px 8px; } .tbl.rec td.nm { white-space: normal; min-width: 150px; } .tbl.rec td.nm .muted { font: 500 11px/1.3 var(--font-body); letter-spacing: 0; }
+.stars { color: var(--stat); letter-spacing: 1px; font-size: 12px; white-space: nowrap; text-shadow: none; } .stars i { color: rgba(255, 255, 255, .16); font-style: normal; }
+.rr { font: 700 13px/1 var(--font-mono); white-space: nowrap; } .rr.r20 { color: var(--r20); } .rr.r40 { color: var(--r40); } .rr.r50 { color: var(--r50); } .rr.r60 { color: var(--r60); } .rr.r70 { color: var(--r70); }
+.race { min-width: 118px; } .race .mbar { margin: 0 0 3px; height: 6px; } .race span { font-size: 11px; }
+.rrow { display: grid; grid-template-columns: 150px 1fr 48px; gap: 8px; align-items: center; min-height: 26px; } .rrow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .rrow.me .nm { color: var(--good); font-weight: 700; } .rrow .mbar { margin: 0; }
+.acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .act { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; min-height: 44px; padding: 6px 10px; text-align: left; }
+.act span { font: 500 11px/1 var(--font-body); text-transform: none; letter-spacing: 0; opacity: .85; }
+.pitchsel, .offer label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); margin: 8px 0 4px; } .offer { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 4px; } .offer label { margin: 0; } .offer input { width: 96px; }
+.steps { color: var(--ink2); line-height: 1.6; } .steps b { color: var(--stat); }
+.tb-tabs button { white-space: nowrap; }
+@media (max-width: 1250px) { .rec-strip { grid-template-columns: 1fr 1fr; } .rec-strip .wide { grid-column: 1 / -1; } }
+@media (max-width: 1100px) { .rec-grid { grid-template-columns: 1fr; } #rec-side { position: static; } .rec-card > .body { max-height: none; } }
+.rec-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; margin-bottom: 10px; } .rec-facts > div { display: flex; flex-direction: column; gap: 2px; } .rec-facts .k { color: var(--muted); font-size: 11px; } .rec-facts b { font-size: 18px; }

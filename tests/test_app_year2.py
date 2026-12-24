@@ -133,7 +133,7 @@ def test_development_on_the_roster_and_player_page():
     now = {p.pid: p.uid for p in d.team.batters + dm.staff(d.team)}
     back = [x for x in r2["batters"] + r2["pitchers"] if now[x["pid"]] == uid[x["pid"]]]
     new = [x for x in r2["batters"] + r2["pitchers"] if now[x["pid"]] != uid[x["pid"]]]
-    assert back and new and all(x["dev"]["last"] is None for x in new) and all(x["dev"]["last"] is not None for x in back)
+    assert back and new and all(x["dev"]["last"] is None for x in new if now[x["pid"]] >= len(d.league.players)) and all(x["dev"]["last"] is not None for x in back)
     assert any(x["ratings"] != before[x["pid"]] for x in back)
     assert all(abs(sum(x["dev"]["last"].values()) - x["dev"]["last_total"]) < .25 for x in back)
     pg = dm.player_page_json(d, back[0]["pid"])

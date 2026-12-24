@@ -485,3 +485,5 @@ camp invitees by uid with status (Returning, New, Camp), ratings, Upside and las
 "Use the staff's picks" (the AI's cuts), then `POST /cuts {uids}` (`finish_offseason`) starts the next season.
 `POST /next_year` still does the whole offseason with the AI's cuts.
 
+## Recruiting and the portal (2026-12-24)
+`app/recruiting.py`, `static/v2/recruiting.js`. The Recruiting tab is the high-school class: a week runs every Monday of the regular season (`world_steps.recruiting_week`), signing day is the last game. The Portal tab opens after Omaha from the Year in review screen. `GET /api/dynasties/{id}/recruiting` pages a board, `GET .../recruiting/{kind}/{i}` is one recruit's card, `POST .../recruiting` gives an order (work, offer, withdraw, drop), `POST .../portal/open` and `.../portal/week` run the portal, and `POST .../offseason` brings everyone in. Ratings are ranges around the truth that narrow as he is scouted. The boards are saved with the dynasty.

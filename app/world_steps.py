@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from app import calendar as cal
+from app import recruiting
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -160,6 +161,7 @@ def d1_games(d, ctx: StepContext) -> list:
     while True:
         i = d.next_index()
         if i is None:
+            recruiting.sign_class(d)                 # the last week of the board: signing day
             d.stage = "conf"
             d.pos = len(d.schedule)
             events.append(PauseEvent("postseason", "The regular season is over: the conference tournaments are next.", "postseason"))
@@ -185,10 +187,16 @@ register(WorldStep("d1_games", "daily", 100, d1_games, phase="Phase 7 (built)",
                    gate="every date with scheduled D1 games, opening week to the regular season's last game"))
 
 # ---- planned slots: documented placeholders, not built -------------------------------------------------
-register(WorldStep("recruiting_week", "weekly", 200, None, weekday=0, phase="Phase 9",
-                   gate="the NCAA calendar's period for the week: Contact / Quiet / Dead / Recruiting Shutdown (spec Section 10; "
-                        "Contact Aug 1-17, Sept 12 - Oct 12 and Mar 1 - Jul 31 with the May 25 - Jun 1, Jun 20-22 and Jul 3-5 dead periods)",
-                   windows=contact_periods))
+def recruiting_week(d, ctx: StepContext) -> list:
+    """Every Monday of the regular season: one week of high-school recruiting for all 307 programs (app/recruiting.py)."""
+    if d.stage == "regular":
+        recruiting.week(d)
+    return []
+
+
+register(WorldStep("recruiting_week", "weekly", 200, recruiting_week, weekday=0, phase="Phase 9 (first version built)",
+                   gate="every Monday of the regular season; signing day is the season's last game. The first playable version runs the class "
+                        "beside the games; the NCAA calendar's contact, quiet and dead periods come with 9B"))
 register(WorldStep("d2_games", "daily", 110, None, phase="Phase 9 (other levels, spec Section 6)",
                    gate="every date with scheduled D2 games (the D2 world on the same talent scale)"))
 register(WorldStep("juco_games", "daily", 120, None, phase="Phase 9 (other levels, spec Section 6)",

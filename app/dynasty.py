@@ -44,6 +44,7 @@ from engine.world import World as SeasonWorld, cancel_mask, schedule_mask
 SAVE_VERSION = 1
 STAGES = ("regular", "conf", "selection", "ncaa", "done")
 from app import identity, calendar, schools, world_steps
+from app import recruiting as app_recruiting
 from app.world_steps import PauseEvent, StepContext
 
 SIM_TARGETS = ("game", "day", "week", "regular", "conf", "selection", "end")
@@ -165,6 +166,7 @@ class Dynasty:
         self.skip = np.zeros(0, bool)
         self.persuade: dict = {}                 # pid -> whether the offseason's persuasion attempt kept him (Players Leaving)
         self.rotation = False                    # the user set his own rotation this season (the Lineup tab): his weekend starters go in order
+        self.recruit: dict | None = None         # this year's recruiting boards (app/recruiting.py)
         self.archive: dict | None = None         # what the dynasty remembers across years (app/history.py)
         self.pref_lineup: list | None = None     # the user's preferred starting nine in batting order (the Lineup tab); None: the AI picks
         self.dropped = np.zeros(0, bool)         # the midweek slots a team never scheduled (engine.world.schedule_mask): part of skip, never shown
@@ -193,6 +195,8 @@ class Dynasty:
         if self.tid is not None:
             raise ValueError("the dynasty has started")
         self.tid = int(tid)
+        if app_recruiting.active(self):
+            app_recruiting.name_players(self)
         self._start_season()
         ensure_money(self)
 
@@ -242,9 +246,13 @@ class Dynasty:
         from app import history
         history.close_season(self, plan, kept, self._money_recs)       # careers, awards, records and where the leavers went
         s_apply = self._off_seeds(nxt)[1]
-        info = roster.apply_offseason(self.cfg, self.league, plan, np.random.Generator(np.random.PCG64(s_apply)), kept=kept, hold={self.tid}, records=self._money_recs)      # the season's results move the programs too
+        off_rng = np.random.Generator(np.random.PCG64(s_apply))
+        if app_recruiting.active(self):                         # Phase 9: the newcomers are the players who chose each program
+            info = app_recruiting.finish(self, plan, kept, off_rng, self._money_recs)
+        else:
+            info = roster.apply_offseason(self.cfg, self.league, plan, off_rng, kept=kept, hold={self.tid}, records=self._money_recs)      # the season's results move the programs too
         self.persuade, self._plan, self._risk = {}, None, None
-        self.offseason = dict(info["teams"][self.tid], year=nxt, left_by_class=info["left"], arrived_by_class=info["arrived"], returned=info["returned"], persuaded=len(kept))
+        self.offseason = dict(info["teams"][self.tid], year=nxt, left_by_class=info["left"], arrived_by_class=info["arrived"], returned=info["returned"], persuaded=len(kept), class_rank=info.get("class_rank"), review=done["leaders"])      # the finished year's leaders: newcomers now sit in some of their roster slots
         if not self.camp_open():                 # camp off (config.phase8): nothing to cut
             self._next_season()
         return self.offseason
@@ -258,17 +266,21 @@ class Dynasty:
         nxt = self.year + 1
         cuts = roster.auto_cuts(self.cfg, self.league, self.tid) if cut_uids is None else [int(u) for u in cut_uids]
         rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(entropy=self.seed, spawn_key=(8, nxt, 7))))
-        first = min(n.uid for n in self.league.camps[self.tid])
+        before = {x[0] for x in self.offseason["arrived"]} | {n.uid for n in self.league.camps[self.tid] if n.last_dev is None or n.uid not in self._last_uids()}
         from app import history
         cutting = [p for p in roster.camp(self.league, self.tid) if p.uid in set(cuts)]
         gone = roster.cut_roster(self.cfg, self.league, self.tid, cuts, rng)          # raises ValueError on illegal cuts
         history.close_cuts(self, cutting)
         t = self.team
         self.offseason["cut"] = gone
-        self.offseason["arrived"] = [x for x in self.offseason["arrived"] if x[0] not in {g[0] for g in gone}] + \
-            [(n.uid, n.name, n.year, n.group, n.pos) for n in t.batters + staff(t) if n.uid >= first]
+        self.offseason["arrived"] = [(n.uid, n.name, n.year, n.group, n.pos) for n in t.batters + staff(t) if n.uid in before]
         self._next_season()
         return self.offseason
+
+    def _last_uids(self) -> set:
+        """The players who were on the user's roster in the season just finished (its careers, app/history.py)."""
+        from app import history
+        return {uid for uid, lines in history.of(self)["careers"].items() if any(x[0] == self.year and x[1] == self.tid for x in lines)}
 
     def _next_season(self) -> None:
         nxt = self.year + 1
@@ -380,6 +392,8 @@ class Dynasty:
             raise ValueError("his five years are up")
         if (plan[pid].get("draft") or {}).get("signed"):
             raise ValueError("he signed a pro contract")
+        if (app_recruiting.boards(self) or {}).get("portal") is not None:
+            raise ValueError("the portal is open: the players leaving have left")
         if pid in self.persuade:
             raise ValueError("one attempt per player")
         if self.persuade_left() <= 0:
@@ -962,6 +976,7 @@ class Dynasty:
                 "date": self.date_now(), "week": self._week_of(self.date_now()) + 1, "stage": self.stage, "pending": pend,
                 "games_played": len(self.reg_games), "games_total": int((~self.skip).sum()), "news": self.news[-12:][::-1],
                 "pause": None if (self.last_pause and self.last_pause.get("type") == "my_game" and self.pending is None) else self.last_pause,   # a "your game is next" pause is over once the game is played
+                "recruiting": app_recruiting.hub_json(self),
                 "world_steps": world_steps.steps_json(self.year),
                 "calendar": calendar.calendar_json(self.schedule, self.year)}
 
@@ -983,7 +998,7 @@ def save_bytes(d: Dynasty) -> bytes:
              # everything but the fitted tables, which the live Manager of the loading process supplies
              "mgr_state": {k: v for k, v in vars(d.mgr).items() if k not in MANAGER_STATIC} if d.mgr else {},
              "s": (d._s_sched, d._s_games, d._s_cancel, d._s_post, d._s_len),
-             "archive": getattr(d, "archive", None), "rotation": getattr(d, "rotation", False),
+             "recruit": getattr(d, "recruit", None), "archive": getattr(d, "archive", None), "rotation": getattr(d, "rotation", False),
              "history": getattr(d, "history", []), "offseason": getattr(d, "offseason", None), "persuade": getattr(d, "persuade", {}),      # Phase 8: finished years, the last offseason's moves
              "runner": d.runner.save_bytes() if d.runner is not None else None}
     _Pickler(buf, ext).dump(state)
@@ -1007,6 +1022,7 @@ def load_bytes(cfg, data: bytes) -> Dynasty:
     d.pref_lineup = st.get("pref_lineup")
     d.history, d.offseason, d.persuade = st.get("history", []), st.get("offseason"), st.get("persuade", {})
     d.archive, d.rotation = st.get("archive"), st.get("rotation", False)
+    d.recruit = st.get("recruit")
     d.dropped = st.get("dropped")
     if d.dropped is None:               # a save from before 2026-11-26: the dropped slots redrawn from their own stream (the same draw)
         d.dropped = (schedule_mask(d.schedule, len(d.league.teams), np.random.Generator(np.random.PCG64(d._s_len)))
@@ -1791,13 +1807,13 @@ def summary_json(d: Dynasty) -> dict:
             "era": min([p for p in ts["pitching"] if p["stats"]["outs"] >= 3 * sum(rec)] or ts["pitching"], key=lambda p: p["stats"]["era"]) if ts["pitching"] else None,
             "k": max(ts["pitching"], key=lambda p: p["stats"]["k"]) if ts["pitching"] else None}
     return {"year": d.year, "team": d.tname(d.tid), "record": rec, "conf_record": crec, "rpi_rank": (f["rank"].get(me) if f else d.rpi_rank().get(me)),
-            "result": result, "conference_champion": conf_champ, "leaders": lead,
+            "result": result, "conference_champion": conf_champ, "leaders": (d.offseason or {}).get("review") or lead if d.camp_open() else lead,
             "champion": d.tname(nc["champion"]) if nc else None, "runner_up": d.tname(nc["runner_up"]) if nc else None,
             "done": d.stage == "done",
             # Phase 8: Year 2 is playable once every player carries a class year (a dynasty started before does not)
             "camp": d.camp_open(), "next_year": d.year + 1, "can_advance": d.stage == "done" and all(getattr(t, "tb", None) is not None for t in d.league.teams) and all(getattr(p, "year", "") for p in d.league.players),
             "history": getattr(d, "history", []), "awards": _awards(d),
-            "offseason": ["Transfer portal", "Recruiting"]}
+            "portal": app_recruiting.portal_state(d)}
 
 
 def _awards(d: Dynasty) -> dict | None:

@@ -37,7 +37,7 @@ def test_budget_from_start_through_year_two_and_saves():
     d.advance("game", True)
     d.sim_game()
     d.stage = "done"
-    deals = {p.uid: dict(p.money) for p in d.league.players}
+    deals = {p.uid: dict(p.money) for p in d.team.batters + dm.staff(d.team)}      # a transfer from another program gets a new deal
     d.new_year()
     assert d.league.money["year"] == 2
     j2 = dm.budget_json(d)

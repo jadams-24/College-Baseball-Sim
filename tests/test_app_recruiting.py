@@ -1,0 +1,131 @@
+"""Recruiting, first playable version (Phase 9, Install 9A: program/recruiting.py, app/recruiting.py, engine/roster.py apply_recruited).
+
+The board is the same from the same seed; orders obey the hours, the offers and the calendar; every program fills its class; the
+portal opens after Omaha and settles where the leavers go; everyone arrives, every roster is legal; a save mid-board resumes on
+the same path; and the staff's rules are the AI staffs' rules.
+"""
+import os
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app import dynasty as dm, recruiting as ar            # noqa: E402
+from config import phase2, phase9 as c9                     # noqa: E402
+from config.phase2 import N_BENCH, N_MIDWEEK_SP, N_REGULARS, N_RELIEVERS, N_WEEKEND_SP      # noqa: E402
+from engine import roster                                   # noqa: E402
+from engine.league import FIELD_POSITIONS                   # noqa: E402
+from program import recruiting as rc                        # noqa: E402
+
+TID = 133
+
+
+@pytest.fixture(scope="module")
+def world():
+    cfg = phase2.load()
+    d = dm.Dynasty(cfg, 7, "t")
+    d.start(TID)
+    ar.ensure(d)
+    return cfg, d
+
+
+def test_the_board_follows_the_rules_and_a_save_resumes_it(world):
+    cfg, d = world
+    b = d.recruit["hs"]
+    assert b.weeks == c9.HS_WEEKS and len(b.players) > 3000 and (b.to < 0).all()
+    j = ar.board_json(d, sort="interest")
+    assert len(j["rows"]) == ar.ROWS and j["hours"]["used"] == 0
+    i = j["rows"][0]["i"]
+    with pytest.raises(ValueError):
+        ar.act(d, "hs", i, "work", ["visit"])                       # visits open later
+    with pytest.raises(ValueError):
+        ar.act(d, "hs", i, "work", ["pitch"])                       # pitch what?
+    c = ar.act(d, "hs", i, "work", ["scout", "call"])
+    assert c["hours"] == c9.ACTIONS["scout"]["hours"] + c9.ACTIONS["call"]["hours"] == ar.board_json(d)["hours"]["used"]
+    c = ar.act(d, "hs", i, "offer", sch=c["ask"]["sch"])
+    assert c["me"]["offered"]
+    b.budget = {"sch": 0.0, "nil": 0.0}
+    with pytest.raises(ValueError):
+        b.offer(j["rows"][1]["i"], 1.0)                             # over the budget
+    b.budget = ar.budget(d)
+    for r in j["rows"][1:]:                                          # the week's hours are a hard limit
+        try:
+            ar.act(d, "hs", r["i"], "work", ["scout", "call"])
+        except ValueError as e:
+            assert "hours" in str(e)
+            break
+    else:
+        raise AssertionError("no limit on the hours")
+    wide = ar.ranges(b, i)
+    d2 = dm.load_bytes(cfg, dm.save_bytes(d))
+    ar.week(d)
+    ar.week(d2)
+    b2 = d2.recruit["hs"]
+    assert (b.to == b2.to).all() and np.array_equal(b.points, b2.points) and b.week == b2.week == 1
+    k = next(iter(wide))
+    assert wide[k]["now"][1] - wide[k]["now"][0] > ar.ranges(b, i)[k]["now"][1] - ar.ranges(b, i)[k]["now"][0] or wide[k]["now"][1] == 80      # watching him narrows it
+
+
+def test_the_ranges_are_honest(world):
+    _, d = world
+    b = d.recruit["hs"]
+    hit = [r["now"][0] <= b.players[i].ratings[k] <= r["now"][1] for i in range(0, 1500) for k, r in ar.ranges(b, i).items() if 20 < b.players[i].ratings[k] < 80]
+    assert np.mean(hit) > 0.93
+
+
+def test_signing_day_the_portal_and_arrivals(world):
+    cfg, d = world
+    b = d.recruit["hs"]
+    while not b.closed:
+        b.step()
+    got = np.bincount(b.to[b.to >= 0], minlength=len(d.league.teams))
+    spots = b.start_need.sum(axis=1)
+    others = np.arange(len(got)) != TID
+    assert (got[others] <= spots[others]).all() and got[others].sum() >= 0.99 * spots[others].sum() and got[TID] >= 1      # the classes fill (a thin position can run out; the portal covers it)
+    i = int(b.mine()[0])
+    with pytest.raises(ValueError):
+        ar.act(d, "hs", i, "work", ["call"])                          # the class has signed
+    d.stage = "done"
+    with pytest.raises(ValueError):
+        ar.portal_week(d)
+    old = {p.uid: (p.name, p.team) for p in d.league.players}
+    ar.open_portal(d)
+    po = d.recruit["portal"]
+    left = next(p.pid for p in d.team.batters + dm.staff(d.team) if not d.off_plan()[p.pid]["stays"])
+    with pytest.raises(ValueError):
+        d.persuade_player(left)                                       # the leavers are final
+    ar.portal_week(d)
+    d.begin_offseason()
+    moved = [p for p in d.league.players if p.uid in old and p.team != old[p.uid][1]]
+    assert len(moved) > 1000 and all(p.last_dev is not None for p in moved)       # transfers keep their identity and develop
+    assert any("Transferred to" in x[5] for x in d.offseason["left"])
+    camp = dm.camp_json(d)
+    assert camp["need"]["bat"] >= 1 and camp["need"]["pit"] >= 1 and roster.check_cuts(d.league, TID, camp["auto"]) is None
+    d.finish_offseason(None)
+    assert d.year == 2 and d.recruit is None and not d.camp_open()
+    assert sorted(p.pid for p in d.league.players) == list(range(len(d.league.players))) and all(d.league.players[p.pid] is p for p in d.league.players)
+    assert len({p.uid for p in d.league.players}) == len(d.league.players)
+    for t in d.league.teams:
+        assert len(t.batters) == N_REGULARS + N_BENCH and (len(t.weekend_sp), len(t.midweek_sp), len(t.relievers)) == (N_WEEKEND_SP, N_MIDWEEK_SP, N_RELIEVERS)
+        regs = [p.pos for p in t.batters if p.group == "regular"]
+        assert sorted(regs) == sorted(FIELD_POSITIONS + ("dh",))
+        assert all(p.team == t.tid for p in t.batters + dm.staff(t))
+    assert all(getattr(p, "money", None) for p in d.team.batters + dm.staff(d.team))
+    assert abs(roster.talent_means(d.league)["bat"][0] - roster.recruited_fit()["mean"]["bat"][0]) < 0.08       # the league's talent holds
+
+
+def test_a_school_left_to_its_staff_gets_what_an_ai_school_gets():
+    """The staff works only the recruits who list the school, as every AI staff does, and keeps to the hours the user leaves."""
+    cfg = phase2.load()
+    from engine.league import build_league
+    L = build_league(cfg, np.random.Generator(np.random.PCG64(np.random.SeedSequence(5))))
+    b = rc.hs_board(cfg, L, 5, 1, TID)
+    b.step()
+    worked = np.nonzero(b.offered[:, rc.MINE])[0]
+    assert len(worked) and b.on_list[worked].all()
+    b.assist = False
+    before = b.offered[:, rc.MINE].copy()
+    b.step()
+    assert (b.offered[:, rc.MINE] == before).all()

@@ -85,6 +85,9 @@ class Player:
     dev_tools: object = None  # the same for Speed, Glove, Arm and Stamina, rating points a year ({rating: points})
     last_dev: object = None   # the rating changes of his last offseason ({rating: points}); None for a newcomer
     lvl: object = None        # Phase 8 programs: the team offset inside his z (the program's level when he arrived); None: his team's first level
+    home: object = None       # Phase 9: (state, latitude, longitude) of his hometown; None: never recruited in this dynasty
+    starter: object = None    # Phase 9 (pitchers): a starting pitcher by trade; None: read from his role
+    fpos: str = ""            # Phase 9 (a DH): the position he plays when he is not the DH
 
 
 @dataclass
