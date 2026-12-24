@@ -22,7 +22,7 @@ HS_SURPLUS = 1.25            # recruits per freshman roster spot in D1; the rest
 PORTAL_SURPLUS = 1.20        # portal players (entrants and junior college) per opening left after Omaha.  GUESS
 # The best arms and bats leave for pro ball and the weakest recruits never sign, so rosters end up more alike than the pools:
 # the pools are drawn this much wider than the calibrated league, which keeps the league's own spread of talent (fitted, scripts/check_recruiting.py)
-POOL_SPREAD = {"bat": 1.08, "pit": 1.40}
+POOL_SPREAD = {"bat": 1.00, "pit": 1.21}
 JUCO_POOL = 1050             # junior college players in the pool a year (JUCO to D1 about 900-1,100 a year, yardstick 7b, C)
 JUCO_CLASS = {"So": 0.35, "Jr": 0.65}    # class a junior college player arrives in ("enter mostly as juniors", PHASE8 yardstick 2; the split a GUESS)
 # Position groups a program recruits by
@@ -46,12 +46,12 @@ IN_STATE_BONUS = 0.20            # GUESS, same fit
 
 # ---- interest points ----------------------------------------------------------------------------------------------------
 APPEAL = 5.0                     # points from the grade card at a perfect fit.  GUESS
-LEVEL_UP, LEVEL_FREE = 8.0, 0.08    # points lost per squared step when the program is below his level by more than LEVEL_FREE
-LEVEL_DOWN = 8.0                # the same for a program well above his level: it is not looking at him
+LEVEL_UP, LEVEL_FREE = 14.0, 0.08    # points lost per squared step when the program is below his level by more than LEVEL_FREE
+LEVEL_DOWN = 14.0                # the same for a program well above his level: it is not looking at him
 LEVEL_MIX = 0.20                 # a program's level: this much its present team, the rest its lasting name (tradition, conference, brand, facilities).  GUESS
-STAFF_LEVEL, STAFF_CARRY = 0.80, 0.20       # an AI staff's selling: SDs of level it is worth, and its carry-over a year.  GUESS, fitted to the spread within tiers
+STAFF_LEVEL, STAFF_CARRY = 0.70, 0.20       # an AI staff's selling: SDs of level it is worth, and its carry-over a year.  GUESS, fitted to the spread within tiers
 LEVEL_RANGE = 0.7                # how far apart the levels of the best and worst programs' usual recruits are, as a share of the whole class
-GRADE_RANGE = 0.17                # how far a grade card's extremes move a recruit, against distance and playing time.  GUESS (both fitted to the spread of team strength)
+GRADE_RANGE = 0.25                # how far a grade card's extremes move a recruit, against distance and playing time.  GUESS (both fitted to the spread of team strength)
 REP_CARRY = 0.85                 # a program's tradition: this much of last year's, the rest its latest season.  GUESS
 NAME_FOLLOWS = 0.8               # how much of a move in tradition its brand, facilities, atmosphere and draft development make with it.  GUESS (Phase 11 replaces it)
 CANDIDATES = 8                   # schools on a recruit's list (the user's school can always join it).  GUESS

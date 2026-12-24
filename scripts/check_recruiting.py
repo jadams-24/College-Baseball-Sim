@@ -123,6 +123,8 @@ def coach(b) -> None:
 def one(seed: int, years: int, verbose=True, me=120, hands_on=False) -> list:
     cfg = phase2.load()
     L = build_league(cfg, np.random.Generator(np.random.PCG64(np.random.SeedSequence(seed))))
+    from engine import positions
+    positions.shape(cfg, L, rc.stream(seed, 0, 6))
     value = roster.recruited_fit()["value"]
     rows = [dict(stats(L, value), strength=[t.o + t.d for t in L.teams])]
     for y in range(1, years + 1):

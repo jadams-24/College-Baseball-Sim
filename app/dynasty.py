@@ -64,7 +64,7 @@ def _child(seq: np.random.SeedSequence, k: int) -> np.random.SeedSequence:
 
 RISK_MIN_GAMES = 10                      # display: a team's games before its players' playing-time pace is read
 BAT_DEV, PIT_DEV = ("contact", "power", "eye", "avoid_k", "speed", "glove", "arm"), ("stuff", "control", "movement", "stamina")      # the ratings that develop (config.phase8.DEV_RATES)
-UPSIDE_HIGH, UPSIDE_MEDIUM = 3.0, 1.5    # display cuts of the Upside level on the mean projected gain, rating points
+UPSIDE_HIGH, UPSIDE_MEDIUM = 5.0, 2.0    # display cuts of the Upside level on the mean projected gain, rating points
 RISK_LOW, RISK_MEDIUM = .75, .55         # display cuts of the Risk of Leaving level on the chance to return
 
 
@@ -197,6 +197,7 @@ class Dynasty:
         self.tid = int(tid)
         if app_recruiting.active(self):
             app_recruiting.name_players(self)
+            app_recruiting.shape_players(self)
         self._start_season()
         ensure_money(self)
 
@@ -271,10 +272,13 @@ class Dynasty:
         cutting = [p for p in roster.camp(self.league, self.tid) if p.uid in set(cuts)]
         gone = roster.cut_roster(self.cfg, self.league, self.tid, cuts, rng)          # raises ValueError on illegal cuts
         history.close_cuts(self, cutting)
+        movers = app_recruiting.movers(self, set(self._last_uids()) - set(cuts))
         t = self.team
         self.offseason["cut"] = gone
         self.offseason["arrived"] = [(n.uid, n.name, n.year, n.group, n.pos) for n in t.batters + staff(t) if n.uid in before]
+        self.offseason["movers"] = movers
         self._next_season()
+        self.news += [{"date": self.date_now(), "text": x} for x in movers]
         return self.offseason
 
     def _last_uids(self) -> set:
@@ -1433,7 +1437,7 @@ def _year(p) -> str:
 def _dev_json(p) -> dict | None:
     """Development as the screens show it (Phase 8): `pot` the potential range of each developed rating (his projected
     rating after his remaining seasons, shown as a band: config.phase8.POTENTIAL_BAND), `upside` the mean projected
-    gain over those ratings with a display level (High from 3 points, Medium from 1.5), and `last` the changes of his
+    gain over those ratings with a display level (UPSIDE_HIGH, UPSIDE_MEDIUM), and `last` the changes of his
     last offseason (None for a newcomer or in a first year)."""
     from config import phase8
     from engine import roster
@@ -1442,7 +1446,7 @@ def _dev_json(p) -> dict | None:
     pot = roster.potential(p)
     keys = [k for k in (BAT_DEV if p.side == "bat" else PIT_DEV) if k in pot]
     gain = float(np.mean([pot[k] - p.ratings[k] for k in keys]))
-    band = phase8.POTENTIAL_BAND
+    band = phase8.POTENTIAL_BAND * max(len(phase8.CLASSES) - 1 - phase8.CLASSES.index(p.year), 1) ** 0.5
     rng = {k: [int(max(20, min(80, round(pot[k] - band)))), int(max(20, min(80, round(pot[k] + band))))] for k in keys}
     last = getattr(p, "last_dev", None)
     return {"pot": rng, "upside": round(gain, 1), "level": "–" if p.year == "5th" else "High" if gain >= UPSIDE_HIGH else "Medium" if gain >= UPSIDE_MEDIUM else "Low",

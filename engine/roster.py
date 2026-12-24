@@ -409,7 +409,9 @@ def run_draft(cfg, league, rng) -> dict:
     d = phase8.draft()
     nd = NormalDist()
     score = {}
-    for side, value in (("bat", lambda p: _bat_value(cfg, p)), ("pit", _PIT_QUALITY)):
+    from engine.positions import mean_value
+    shaped = {q: mean_value(cfg, q) if getattr(league, "shaped", False) else 0.0 for q in {p.pos for p in league.players}}       # a bat for his position
+    for side, value in (("bat", lambda p: _bat_value(cfg, p) - shaped[p.pos]), ("pit", _PIT_QUALITY)):
         pool = sorted((p for p in league.players if p.side == side), key=lambda p: (value(p), p.pid))
         for k, p in enumerate(pool):
             score[p.pid] = nd.inv_cdf((k + ONE_HALF) / len(pool)) + phase8.DRAFT_NOISE_SD * float(rng.standard_normal())
@@ -828,12 +830,13 @@ def _cover(t, tools, cost: float) -> None:
     """Every fielding position has a player: a DH goes back to his position, then the weakest surplus bat of the nearest
     position group moves over, at a cost in glove."""
     from engine.league import FIELD_POSITIONS
+    from engine.positions import move_to
     near = {"c": ("3b", "1b", "lf", "rf", "2b", "ss", "cf"), "1b": ("3b", "lf", "rf", "2b", "ss", "cf", "c"), "2b": ("ss", "3b", "1b", "cf", "lf", "rf", "c"),
             "3b": ("ss", "2b", "1b", "lf", "rf", "cf", "c"), "ss": ("2b", "3b", "cf", "1b", "lf", "rf", "c"), "lf": ("rf", "cf", "1b", "3b", "2b", "ss", "c"),
             "cf": ("rf", "lf", "ss", "2b", "3b", "1b", "c"), "rf": ("lf", "cf", "1b", "3b", "2b", "ss", "c")}
     for p in t.batters:
         if p.pos == "dh":
-            p.pos = getattr(p, "fpos", "") or "1b"
+            move_to(p, getattr(p, "fpos", "") or "1b")
     for pos in FIELD_POSITIONS:
         if any(p.pos == pos for p in t.batters):
             continue
@@ -841,7 +844,7 @@ def _cover(t, tools, cost: float) -> None:
             have = [p for p in t.batters if p.pos == q]
             if len(have) > 1:
                 p = min(have, key=lambda p: (float(p.z @ recruited_fit()["value"]["bat"]), p.uid))
-                p.pos = pos
+                move_to(p, pos)
                 tools.add(p, "glove", -cost)
                 break
 
@@ -879,9 +882,10 @@ def _seat(cfg, t, scale) -> None:
 
 
 def keep_value(cfg, p, upside: float) -> float:
-    """What a staff keeps a player for: his present value and part of his upside (an AI program's cuts)."""
+    """What a staff keeps a player for: his present value for his position and part of his upside (an AI program's cuts)."""
     if p.side == "bat":
-        now = float(np.asarray(p.z, float) @ recruited_fit()["value"]["bat"])
+        from engine.positions import mean_value
+        now = float(np.asarray(p.z, float) @ recruited_fit()["value"]["bat"]) - mean_value(cfg, getattr(p, "fpos", "") or p.pos if p.pos == "dh" else p.pos)
         w = recruited_fit()["value"]["bat"]
     else:
         now, w = float(_PIT_QUALITY(p)), recruited_fit()["value"]["pit"]
@@ -940,6 +944,7 @@ def apply_recruited(cfg, league, plan: dict, arrivals: dict, walk_ons: list, rng
         came.setdefault(tid, []).append(p)
         return p
     league.camps, league.recruited = {}, True
+    league.shaped = True                                                  # the newcomers are (engine/positions.py)
     for t in league.teams:
         slots = {"bat": sorted(p.pid for p in t.batters), "pit": sorted(p.pid for p in _staff(t))}
         back = {"bat": [p for p in t.batters if p.pid not in going], "pit": [p for p in _staff(t) if p.pid not in going]}
