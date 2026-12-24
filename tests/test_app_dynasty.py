@@ -175,8 +175,8 @@ def test_day_target_and_auto_pause_stops():
     cfg = phase2.load()
     d = dm.Dynasty(cfg, 7, "t")
     d.start(TID)
-    assert [s.name for s in world_steps.steps()] == ["d1_games"]
-    assert {s["name"] for s in world_steps.steps_json() if s["planned"]} >= {"recruiting_week", "d2_games", "juco_games", "portal_window",
+    assert [s.name for s in world_steps.steps()] == ["d1_games", "recruiting_week"]
+    assert {s["name"] for s in world_steps.steps_json() if s["planned"]} >= {"d2_games", "juco_games", "portal_window",
                                                                               "mlb_draft", "signing_period", "roster_cuts", "coaching_carousel"}
     h = d.advance("game", pause_mine=False)                   # the user's first game, AI-played
     assert h["pause"]["type"] == "my_game_done" and h["date"] == d.today
