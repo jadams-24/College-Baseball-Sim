@@ -59,8 +59,8 @@ def test_world_step_gates_use_the_calendar():
     byname = {s["name"]: s for s in ws.steps_json(1)}
     assert byname["signing_period"]["windows"][0]["start"] == "2025-11-12"       # the second Wednesday of November
     assert byname["portal_window"]["windows"][0] == {"start": "2025-12-01", "end": "2025-12-15", "start_date": 294, "end_date": 308}
-    assert byname["recruiting_week"]["windows"][0]["start"] == "2025-08-01"
+    assert cal.real_date(ws.contact_periods(1)[0][0], 1).isoformat() == "2025-08-01"           # the NCAA calendar's contact periods wait for 9B
+    assert byname["recruiting_week"]["windows"] == []
     assert byname["d1_games"]["windows"] == []
     step = next(s for s in ws.steps(include_planned=True) if s.name == "recruiting_week")
-    assert step.due(217, 1) and not step.due(218, 1)                               # Monday Sept 15 2025 is in a contact period; Tuesday is not its day
-    assert not step.due(203, 1) and not step.due(0, 1)                             # Monday Sept 1 (quiet period) and February: not contact periods
+    assert step.due(7, 1) and not step.due(8, 1)                                   # every Monday (the step itself runs only in the regular season)
