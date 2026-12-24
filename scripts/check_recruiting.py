@@ -62,7 +62,55 @@ def stats(league, value) -> dict:
     return out
 
 
-def one(seed: int, years: int, verbose=True, me=120) -> list:
+def coach(b) -> None:
+    """A capable coach's week, from what the screens show: the players worth the most for the hours it should take to win them, at
+    the positions he needs, with the pitch that fits, a visit, and an offer at the ask."""
+    from statistics import NormalDist
+    from program.recruiting import CAT, MINE
+    n = len(b.players)
+    nd = getattr(b, "_z", None)
+    if nd is None:
+        nd = b._z = np.array([NormalDist().inv_cdf(1 - (r - 0.5) / n) for r in b.rank]) * 0.9
+    t = b.total().copy()
+    t[:, MINE] += c9.OFFER_POINTS * ~b.offered[:, MINE]
+    left = b.weeks - b.week
+    rival = t[:, 1:].max(axis=1) + 0.12 * left * (3 if b.kind == "portal" else 1)             # they keep working too
+    short = np.maximum(rival - t[:, MINE], 0)
+    hours = 6 * left ** 0.5 + 24 * short + np.maximum(short - 2.0, 0) * 60
+    floor = np.quantile(nd, 0.15 + 0.5 * float(b.level[b.me]))
+    worth = np.maximum(nd - floor, 0.02) ** 1.5 / hours
+    worth[b.to >= 0] = -1
+    for i in b.passed:
+        worth[i] = -1
+    pool, need, pick = b.my_hours() * left, 1.4 * np.maximum(b.need[b.me], 0), []
+    for i in np.argsort(-worth, kind="stable")[:600]:
+        k = b.bucket[i]
+        if worth[i] <= 0 or need[k] <= 0 or hours[i] > pool:
+            continue
+        need[k] -= 1; pool -= hours[i]; pick.append(int(i))
+    for i in list(b.offers):
+        if b.to[i] < 0 and i not in pick:
+            b.withdraw(i)
+    b.plan = {}
+    for i in pick:
+        try:
+            if i not in b.offers:
+                b.offer(i, float(b.ask[i]), 0.0)
+        except ValueError:
+            continue
+    for i in sorted(pick, key=lambda i: -worth[i] * (1 + short[i])):
+        known = [CAT[b.top[i, k]] for k in range(3) if b.known[i, k]] or ["proximity", "playing_time"]
+        cat = max(known, key=lambda c: b.fit(i, c))
+        tries = (["visit"], ["pitch", "call"], ["pitch"], ["call"]) if short[i] > 0 or b.week + 2 >= b.weeks else (["visit"], ["call"], ["message"])
+        for acts in tries:
+            try:
+                b.order(i, acts, cat)
+                break
+            except ValueError:
+                continue
+
+
+def one(seed: int, years: int, verbose=True, me=120, hands_on=False) -> list:
     cfg = phase2.load()
     L = build_league(cfg, np.random.Generator(np.random.PCG64(np.random.SeedSequence(seed))))
     value = roster.recruited_fit()["value"]
@@ -70,10 +118,12 @@ def one(seed: int, years: int, verbose=True, me=120) -> list:
     for y in range(1, years + 1):
         t0 = time.time()
         rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence((seed, y))))
-        hs = rc.hs_board(cfg, L, seed, y, me); hs.auto = True
+        hs = rc.hs_board(cfg, L, seed, y, me)
         t1 = time.time()
         weeks = []
         while not hs.closed:
+            if hands_on:
+                coach(hs)
             hs.step(); weeks.append(int((hs.to >= 0).sum()))
         t2 = time.time()
         rec = season(L, rng)
@@ -81,8 +131,10 @@ def one(seed: int, years: int, verbose=True, me=120) -> list:
         plan = roster.plan_offseason(L, np.random.Generator(np.random.PCG64(np.random.SeedSequence((seed, y, 1)))), None, cfg)
         ent = rc.entrants(L, plan)
         need = rc.openings(L, plan, hs.signees())
-        po = rc.portal_board(cfg, L, seed, y, me, ent, need); po.auto = True
+        po = rc.portal_board(cfg, L, seed, y, me, ent, need)
         while not po.closed:
+            if hands_on:
+                coach(po)
             po.step()
         t3 = time.time()
         wp = np.array([rec[t.tid]["w"] / (rec[t.tid]["w"] + rec[t.tid]["l"]) for t in L.teams])
@@ -107,7 +159,7 @@ def geography(L, hs, po) -> dict:
             x = out[L.teams[s].tier]
             x[0] += 1; x[1] += p.home[0] == fx["state"][s]
             x[2] += rc.miles([p.home[1:]], [fx["pos"][s]])[0, 0] <= 300
-    real = [i for i, p in enumerate(po.players) if p.uid >= 0]
+    real = [i for i, p in enumerate(po.players) if p is not None and p.uid >= 0]
     return {"in_state": {t: round(x[1] / max(x[0], 1), 2) for t, x in out.items()}, "near": {t: round(x[2] / max(x[0], 1), 2) for t, x in out.items()},
             "landed": float(np.mean([po.to[i] >= 0 for i in real])) if real else 0.0}
 

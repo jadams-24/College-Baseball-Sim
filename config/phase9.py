@@ -26,8 +26,9 @@ POOL_SPREAD = {"bat": 1.08, "pit": 1.40}
 JUCO_POOL = 1050             # junior college players in the pool a year (JUCO to D1 about 900-1,100 a year, yardstick 7b, C)
 JUCO_CLASS = {"So": 0.35, "Jr": 0.65}    # class a junior college player arrives in ("enter mostly as juniors", PHASE8 yardstick 2; the split a GUESS)
 # Position groups a program recruits by
-BUCKETS = ("C", "IF", "OF", "P")
-BUCKET_OF = {"c": "C", "1b": "IF", "2b": "IF", "3b": "IF", "ss": "IF", "dh": "IF", "lf": "OF", "cf": "OF", "rf": "OF"}
+BUCKETS = ("C", "1B", "2B", "3B", "SS", "OF", "P")
+BUCKET_OF = {"c": "C", "1b": "1B", "2b": "2B", "3b": "3B", "ss": "SS", "dh": "1B", "lf": "OF", "cf": "OF", "rf": "OF"}
+ROSTER_PLAN = {"C": 3, "1B": 2, "2B": 2, "3B": 2, "SS": 2, "OF": 6}      # the 17 position players a staff wants: the engine's own mix of positions, rounded
 
 # ---- what a recruit wants ------------------------------------------------------------------------------------------------
 # Base weights: NCAA GOALS 2025, D1 men (all sports): share naming each factor in his choice (spec Section 12.2): chance to
@@ -47,10 +48,12 @@ IN_STATE_BONUS = 0.20            # GUESS, same fit
 APPEAL = 5.0                     # points from the grade card at a perfect fit.  GUESS
 LEVEL_UP, LEVEL_FREE = 5.0, 0.08    # points lost per squared step when the program is below his level by more than LEVEL_FREE
 LEVEL_DOWN = 5.0                # the same for a program well above his level: it is not looking at him
-LEVEL_MIX = 0.50                 # a program's level: this much its present team, the rest its lasting name (tradition, conference, brand, facilities).  GUESS
+LEVEL_MIX = 0.35                 # a program's level: this much its present team, the rest its lasting name (tradition, conference, brand, facilities).  GUESS
 STAFF_LEVEL, STAFF_CARRY = 0.35, 0.60       # an AI staff's selling: SDs of level it is worth, and its carry-over a year.  GUESS, fitted to the spread within tiers
 LEVEL_RANGE = 0.7                # how far apart the levels of the best and worst programs' usual recruits are, as a share of the whole class
 GRADE_RANGE = 0.30                # how far a grade card's extremes move a recruit, against distance and playing time.  GUESS (both fitted to the spread of team strength)
+REP_CARRY = 0.85                 # a program's tradition: this much of last year's, the rest its latest season.  GUESS
+NAME_FOLLOWS = 0.8               # how much of a move in tradition its brand, facilities, atmosphere and draft development make with it.  GUESS (Phase 11 replaces it)
 CANDIDATES = 8                   # schools on a recruit's list (the user's school can always join it).  GUESS
 LIST_NOISE = 0.45                # SD of taste no grade explains, points.  GUESS
 
@@ -90,6 +93,7 @@ FOG_POTENTIAL = 1.5              # potential is this much foggier
 FOG_ERROR = 0.45                 # SD of a range's center around the truth, in half-widths (inside the range about 97% of the time)
 STARS = ((5, 0.012), (4, 0.09), (3, 0.42), (2, 1.0))      # share of the class at or above each star rating.  GUESS
 SERVICE_NOISE = 0.45             # SD of the recruiting service's error, in SDs of talent.  GUESS
+RELIEVER_DISCOUNT = 0.5          # SDs of talent a reliever is marked down on every board: he pitches a third of a starter's innings.  GUESS
 VALUE_POTENTIAL = 0.35           # how much a recruit's upside counts in his ranking against his present ability.  GUESS
 
 # ---- offers ------------------------------------------------------------------------------------------------------------------
@@ -97,6 +101,7 @@ OFFER_STEPS = (0.0, 0.25, 0.5, 0.75, 1.0)
 ASK = {"p4": (0.35, 0.65), "mid": (0.15, 0.50), "low": (0.10, 0.40)}      # his scholarship ask at a program of this tier: base + slope x his standing in the class.  GUESS
 NIL_ASK_FROM = 0.80              # recruits above this standing ask for NIL money too.  GUESS
 NIL_ASK_SHARE = 0.18             # the best recruit in the country asks for this share of a tier's typical collective.  GUESS
+KEEP_UNSIGNED = 400              # unsigned recruits kept after signing day, for walk-ons
 CLASS_MAX = 14                   # most high-school commitments a program can take (cuts follow if the roster is full)
 
 # ---- arrivals and the roster --------------------------------------------------------------------------------------------------

@@ -661,7 +661,7 @@ def check_cuts(league, tid: int, cut_uids) -> str | None:
             return f"cut {need} {word} (you picked {got})"
     left = [p for p in everyone if p.side == "bat" and p.uid not in cut]
     for pos in FIELD_POSITIONS:
-        if not any(p.pos == pos for p in left):
+        if not any(p.pos == pos or (p.pos == "dh" and getattr(p, "fpos", "") == pos) for p in left):
             return f"no one left to play {pos.upper()}"
     return None
 
@@ -670,7 +670,29 @@ def auto_cuts(cfg, league, tid: int) -> list:
     """The AI's cuts: the lowest current value among bench batters, relievers and the extras (config.phase8)."""
     t = league.teams[tid]
     extras = getattr(league, "camps", {}).get(tid, [])
+    if getattr(league, "recruited", False):
+        return _auto_recruited(cfg, t, extras)
     return _auto(cfg, t, extras)
+
+
+def _auto_recruited(cfg, t, extras) -> list:
+    """The staff's cuts after a recruited offseason, the rule the AI programs cut by: the least valuable by present ability and
+    part of the upside, never the last man at a position."""
+    from config import phase9 as c9
+    from engine.league import FIELD_POSITIONS
+    out = []
+    for side in ("bat", "pit"):
+        n = sum(1 for p in extras if p.side == side)
+        pool = sorted([p for p in (t.batters if side == "bat" else _staff(t)) + extras if p.side == side], key=lambda p: (keep_value(cfg, p, c9.VALUE_POTENTIAL), p.uid))
+        cut = []
+        for p in pool:
+            if len(cut) == n:
+                break
+            if side == "bat" and p.pos in FIELD_POSITIONS and sum(1 for q in pool if q.pos == p.pos and q.uid not in cut) < 2:
+                continue
+            cut.append(p.uid)
+        out += cut
+    return out
 
 
 def _auto(cfg, t, extras) -> list:
@@ -686,6 +708,8 @@ def _auto(cfg, t, extras) -> list:
 def cut_roster(cfg, league, tid: int, cut_uids, rng) -> list:
     """A held team's cuts: the players in cut_uids leave, the surviving extras take their roster slots, and the
     depth chart is set again. Returns the cut players as (uid, name, class, group, pos)."""
+    if getattr(league, "recruited", False):
+        return cut_recruited(cfg, league, tid, cut_uids, rng)
     bad = check_cuts(league, tid, cut_uids)
     if bad:
         raise ValueError(bad)
@@ -915,7 +939,7 @@ def apply_recruited(cfg, league, plan: dict, arrivals: dict, walk_ons: list, rng
         league.next_uid += 1
         came.setdefault(tid, []).append(p)
         return p
-    league.camps = {}
+    league.camps, league.recruited = {}, True
     for t in league.teams:
         slots = {"bat": sorted(p.pid for p in t.batters), "pit": sorted(p.pid for p in _staff(t))}
         back = {"bat": [p for p in t.batters if p.pid not in going], "pit": [p for p in _staff(t) if p.pid not in going]}

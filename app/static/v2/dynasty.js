@@ -28,8 +28,8 @@
   }
   function setScreen(name) { D.screen = name; render(); }
   // the top bar's tabs group the screens: Hub (and the year in review), Roster (roster, stats), Schedule (schedule, standings, postseason)
-  const GROUPS = { hub: ["hub"], roster: ["roster", "stats", "budget"], schedule: ["schedule", "standings", "postseason"], lineup: ["lineup"], draft: ["prospects", "mock", "program"], history: ["history", "awards", "records", "alumni"] };
-  const LABEL = { hub: "Hub", roster: "Roster", stats: "Stats", schedule: "Schedule", standings: "Standings", postseason: "Postseason", summary: "Year in review", lineup: "Lineup", budget: "Budget",
+  const GROUPS = { hub: ["hub"], roster: ["roster", "stats", "budget"], schedule: ["schedule", "standings", "postseason"], lineup: ["lineup"], recruiting: ["recruiting", "rectargets", "recclass"], portal: ["portal", "potargets", "poclass"], draft: ["prospects", "mock", "program"], history: ["history", "awards", "records", "alumni"] };
+  const LABEL = { hub: "Hub", roster: "Roster", stats: "Stats", schedule: "Schedule", standings: "Standings", postseason: "Postseason", summary: "Year in review", lineup: "Lineup", budget: "Budget", recruiting: "The board", rectargets: "Your targets", recclass: "Your class", portal: "The portal", potargets: "Your targets", poclass: "Your transfers",
                   prospects: "Top 100 prospects", mock: "Mock draft", program: "Your program",
                   history: "Year by year", awards: "Awards", records: "Record books", alumni: "Former players" };
   function tabOf(screen) { for (const [tab, scs] of Object.entries(GROUPS)) if (scs.includes(screen)) return tab; return "hub"; }
@@ -202,13 +202,15 @@
 
 
   // ---- screens ----
+  const rec = (kind, view) => () => window.cbsRecruiting.render(kind, view);
   function render() {
     if (!D.hub) return;
     window.cbsCalendar.set(D.hub.calendar);          // this dynasty's year: every date on these screens maps through it
     topbar("dyn");
     renderSubnav();
     const fn = { hub: renderHub, schedule: renderSchedule, standings: renderStandings, stats: renderStats, roster: renderRoster, lineup: renderLineup, postseason: renderPostseason, summary: renderSummary, budget: renderBudget,
-                 prospects: renderProspects, mock: renderMock, program: renderProgram, history: renderHistory, awards: renderAwards, records: renderRecords, alumni: renderAlumni }[D.screen] || renderHub;
+                 prospects: renderProspects, mock: renderMock, program: renderProgram, history: renderHistory, awards: renderAwards, records: renderRecords, alumni: renderAlumni,
+                 recruiting: rec("hs", "all"), rectargets: rec("hs", "targets"), recclass: rec("hs", "class"), portal: rec("portal", "all"), potargets: rec("portal", "targets"), poclass: rec("portal", "class") }[D.screen] || renderHub;
     const cached = { schedule: false, standings: !!D.cache.standings, stats: !!D.cache.stats, roster: !!D.cache.roster, lineup: !!D.cache.lineup, budget: !!D.cache.budget, postseason: false, summary: false, hub: true,
                      prospects: !!D.cache.draft, mock: !!D.cache.draft, program: !!D.cache.draft, history: !!D.cache.history, awards: !!D.cache.history, records: !!D.cache.records, alumni: !!D.cache.history }[D.screen];
     if (!cached) $("#dyn-main").innerHTML = LD.skeletonPanel(LABEL[D.screen] || "", D.screen === "standings" ? 12 : 14, D.screen === "roster" || D.screen === "stats" ? 8 : 5);
@@ -277,7 +279,7 @@
     $("#dyn-main").innerHTML = `<div class="hub-grid">
       <div class="col">${seasonStrip()}${nextCard(h)}<div class="panel next10"><div class="hdr">Next 10 games <span class="sub">as scheduled · click a row to scout the opponent</span></div><div class="body tight scroll-x" id="next10">${LD.skeleton(10, 9)}</div></div>
         <div class="panel"><div class="hdr">Recent results</div><div class="body tight scroll-x">${recent}</div></div><div class="panel"><div class="hdr">News</div><div class="body tight">${news}</div></div></div>
-      <div class="col side">${card}<div class="panel"><div class="hdr">Standings <span class="sub">${esc(h.conference_full || h.conference)}</span></div><div class="body tight scroll-x" id="hub-standings">${LD.skeleton(8, 4)}</div></div><div class="panel"><div class="hdr">RPI top 25</div><div class="body tight scroll-x" id="hub-rpi">${LD.skeleton(10, 4)}</div></div></div>
+      <div class="col side">${window.cbsRecruiting.hubCard(h.recruiting)}${card}<div class="panel"><div class="hdr">Standings <span class="sub">${esc(h.conference_full || h.conference)}</span></div><div class="body tight scroll-x" id="hub-standings">${LD.skeleton(8, 4)}</div></div><div class="panel"><div class="hdr">RPI top 25</div><div class="body tight scroll-x" id="hub-rpi">${LD.skeleton(10, 4)}</div></div></div>
     </div>`;
     const pb = $("#play-btn"); if (pb) pb.addEventListener("click", () => busy(() => playPending(pb), { quiet: true }));
     const ts = $("#to-summary"); if (ts) ts.addEventListener("click", () => setScreen("summary"));
@@ -489,7 +491,7 @@
       ${pool("NIL collective", usd(nl.capacity), `${usd0(nl.committed)} committed to ${nl.players} players · ${usd0(nl.reserve)} in reserve`, nl.committed, nl.capacity,
              `the collective's money, not the school's · outside the cap · ${tier} median ${usd0(m.nil)}`)}</div>`;
     const head = `<div class="panel"><div class="hdr">${esc(j.team)} budget <span class="sub">Year ${b.year} · school money ${usd0(b.budget)} (scholarships + revenue share) · ${usd0(b.cap_counted)} counts against the athletics-wide cap of ${usd(b.athletics_cap)} · #${j.tier_rank} of ${j.tier_teams} in ${tier} by total money</span></div>
-      <div class="body muted">Deals are set by the staff for now: returning players keep theirs, newcomers are paid from what leavers free up, and winning grows the revenue share and the collective. Offers and negotiation come with recruiting (Phase 9). Most amounts are estimates (GUESS) built from public figures.</div></div>`;
+      <div class="body muted">Deals are set by the staff for now: returning players keep theirs, recruits you sign yourself get the deal you offered, your staff pays the others from what leavers free up, and winning grows the revenue share and the collective. Most amounts are estimates (GUESS) built from public figures.</div></div>`;
     const rows = j.players.map((p) => `<tr><td>${p.pos}</td><td class="nm"><a class="plink" data-pid="${p.pid}">${esc(p.name)}</a> <span class="muted">${esc(p.role)}</span></td><td class="muted">${p.year}</td><td class="muted">${p.in_state ? "In-state" : "Out-of-state"}</td><td class="num">${p.sch > 0 ? Math.round(p.sch * 100) + "%" : "–"}</td><td class="num">${usd(p.sch_usd)}</td><td class="num">${usd(p.rev)}</td><td class="num">${usd(p.nil)}</td><td class="num"><b>${usd(p.total)}</b></td></tr>`).join("");
     const table = `<div class="panel"><div class="hdr">Player deals <span class="sub">Schol = share of a scholarship and its dollars at his cost of attendance · Rev = revenue share · NIL = commitment from the collective · sorted by total</span></div><div class="body tight scroll-x"><table class="tbl"><tr><th>Pos</th><th>Name</th><th>Yr</th><th>Residency</th><th class="num">Schol</th><th class="num">Schol $</th><th class="num">Rev share</th><th class="num">NIL</th><th class="num">Total</th></tr>${rows}</table></div></div>`;
     $("#dyn-main").innerHTML = head + pools + table;
@@ -759,12 +761,21 @@
       ${awardsPanel(s.awards)}
       <div class="panel offseason"><div class="hdr">Offseason <span class="sub">into Year ${s.next_year}</span></div><div class="body">
         ${s.camp ? `<div class="muted">Make your cuts above to start Year ${s.next_year}.</div><div class="row"><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
-        : s.can_advance ? `<div class="muted">Running the offseason: every player who stays moves up a class on the five-year clock and develops, the players listed above leave, and newcomers and camp invitees arrive. Then you cut the roster down and the new season starts. Still to come here, in this order: ${s.offseason.map(esc).join(", ")}.</div>
+        : s.can_advance && s.portal ? `<div class="steps"><b>1. Players leaving</b> above: ask the ones you want to stay. <b>2. Transfer portal</b>: fill your openings from other programs and junior colleges. <b>3. Roster cuts</b>, then Year ${s.next_year}.</div>
+          <div class="row">${s.portal === "closed" ? `<button class="go" id="next-year" data-portal="open">Open the transfer portal</button><button id="skip-portal" title="your staff works the portal; you make the cuts">Let the staff handle the portal</button>` : `<button class="go" id="to-portal">${s.portal === "open" ? "Back to the portal" : "Finish at the portal"}</button>`}<button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
+        : s.can_advance ? `<div class="muted">Running the offseason: every player who stays moves up a class on the five-year clock and develops, the players listed above leave, and newcomers and camp invitees arrive. Then you cut the roster down and the new season starts.</div>
           <div class="row"><button class="go" id="next-year">Run the offseason</button><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
         : `<div class="muted">${s.done ? "This dynasty was started before class years existed, so it ends here. Start a new dynasty to play on into Year 2." : "The offseason opens when the season is over."}</div><div class="row"><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`}</div></div>
       ${s.history && s.history.length ? `<div class="panel"><div class="hdr">Program history</div><div class="body tight"><table class="tbl"><tr><th>Year</th><th class="num">Record</th><th class="num">Conf</th><th class="num">RPI</th><th>Postseason</th><th>National champion</th></tr>${s.history.map((y) => `<tr><td class="num">${y.year}</td><td class="num">${y.record[0]}-${y.record[1]}</td><td class="num">${y.conf_record[0]}-${y.conf_record[1]}</td><td class="num">${y.rpi_rank ? "#" + y.rpi_rank : "–"}</td><td>${esc(y.result)}</td><td>${esc(y.champion || "–")}</td></tr>`).join("")}</table></div></div>` : ""}`;
     const ny = $("#next-year");
-    if (ny) ny.addEventListener("click", () => busy(async () => {
+    const tp = $("#to-portal"); if (tp) tp.addEventListener("click", () => setScreen("portal"));
+    const sk = $("#skip-portal"); if (sk) sk.addEventListener("click", () => busy(async () => {
+      if (!(await window.cbsDialog.confirm({ title: "Transfer portal", text: "Let the staff handle the portal?", detail: "Your leavers go, your staff fills the openings, and you make the roster cuts next.", ok: "Go ahead" }))) return;
+      const c = await LD.simAction(sk, "Running the offseason…", { title: `Offseason: into Year ${s.next_year}`, sub: "The portal, arrivals and development for all 307 programs." }, () => raw(`/api/dynasties/${D.id}/offseason`, "POST"));
+      if (c) { await refresh(); mirror(); }
+    }, { quiet: true }));
+    if (ny && ny.dataset.portal) ny.addEventListener("click", () => busy(() => window.cbsRecruiting.openPortal(), { quiet: true }));
+    else if (ny) ny.addEventListener("click", () => busy(async () => {
       if (!(await window.cbsDialog.confirm({ title: "Offseason", text: "Run the offseason?", detail: "Players move up a class and develop, the leavers go, and newcomers arrive. This season's games and stats are closed out. You make your roster cuts next.", ok: "Run the offseason" }))) return;
       const c = await LD.simAction(ny, "Running the offseason…", { title: `Offseason: into Year ${s.next_year}`, sub: "Roster turnover, development and camp for all 307 programs." }, () => raw(`/api/dynasties/${D.id}/offseason`, "POST"));
       if (c) { D.cache = {}; mirror(); renderSummary(); }
@@ -795,5 +806,5 @@
 
   document.addEventListener("cbs:ready", () => { const id = new URLSearchParams(location.search).get("dyn"); if (id) busy(() => open(id)); });
   window.cbsCardShort = CARD_SHORT;
-  window.dyn = { open, id: () => D.id, refresh, hub: () => D.hub, topbar, goto, advance, showBox: (g) => { if (D.screen !== "schedule" && D.screen !== "hub") setScreen("schedule"); showBox(g); }, showBoxPop: (g) => showBox(g, true) };
+  window.dyn = { mirror, go: setScreen, reload: async (name) => { D.hub = await raw(`/api/dynasties/${D.id}`); D.cache = {}; setScreen(name); }, open, id: () => D.id, refresh, hub: () => D.hub, topbar, goto, advance, showBox: (g) => { if (D.screen !== "schedule" && D.screen !== "hub") setScreen("schedule"); showBox(g); }, showBoxPop: (g) => showBox(g, true) };
 })();

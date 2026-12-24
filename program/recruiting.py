@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STREAM = 11                       # spawn-key tag of the recruiting streams, apart from every other stream
 CAT = c9.CATEGORIES
 PT, PROX, OMAHA, TRAD, MONEY, DRAFT = (CAT.index(k) for k in ("playing_time", "proximity", "omaha_contender", "program_tradition", "money", "draft_development"))
+NAME = tuple(CAT.index(k) for k in ("brand_exposure", "facilities", "ballpark_atmosphere", "draft_development"))
 BUCKETS = c9.BUCKETS
 N_BATS, N_ARMS = N_REGULARS + N_BENCH, N_WEEKEND_SP + N_MIDWEEK_SP + N_RELIEVERS
 FIELD = ("c", "1b", "2b", "3b", "ss", "lf", "cf", "rf")
@@ -105,7 +106,6 @@ def reputation(league) -> np.ndarray:
 
 
 REACH = {None: 0.0, "regional": 0.25, "super": 0.45, "omaha": 0.7}       # GUESS: what a postseason run adds to a season's standing
-REP_CARRY = 0.85                                                          # GUESS: a season is worth 15% of a program's tradition
 
 
 def season_over(league, records: dict) -> None:
@@ -113,7 +113,7 @@ def season_over(league, records: dict) -> None:
     rep = reputation(league)
     wp = np.array([records[t.tid]["w"] / max(records[t.tid]["w"] + records[t.tid]["l"], 1) for t in league.teams])
     year = np.clip(0.6 * _pct(wp) + np.array([REACH.get(records[t.tid].get("reach"), 0.0) for t in league.teams]), 0, 1)
-    league.reputation = REP_CARRY * rep + (1 - REP_CARRY) * year
+    league.reputation = c9.REP_CARRY * rep + (1 - c9.REP_CARRY) * year
 
 
 def school_values(league) -> tuple:
@@ -122,6 +122,9 @@ def school_values(league) -> tuple:
     g = fixed()["grades"].copy()
     rep = reputation(league)
     now = _pct([t.o + t.d for t in league.teams])
+    moved = c9.NAME_FOLLOWS * (rep - g[:, TRAD])
+    for k in NAME:                                                       # winning builds the rest of the name too
+        g[:, k] = np.clip(g[:, k] + moved, 0, 1)
     g[:, TRAD], g[:, OMAHA] = rep, now
     name = (g[:, TRAD] + g[:, CAT.index("conference_prestige")] + g[:, CAT.index("brand_exposure")] + g[:, CAT.index("facilities")]) / 4
     z = lambda x: (x - x.mean()) / (x.std() or 1.0)
@@ -236,6 +239,9 @@ def _drawn(cfg, league, rng, year_of, n_by_side) -> list:
                 _set_z(scale, p, z)
                 for k in sorted(sh["tools"]):
                     tools.add(p, k, sh["tools"][k])
+                p.ratings, p.hidden = {k: round(float(v), 3) for k, v in p.ratings.items()}, {k: float(v) for k, v in p.hidden.items()}      # plain numbers: small saves
+                p.run = tuple(float(x) for x in p.run)
+                p.z = np.asarray(p.z, float)
                 out.append(p)
     return out
 
@@ -262,7 +268,7 @@ def _split_need(rng, spots, pool_share) -> np.ndarray:
     return need
 
 
-def hs_board(cfg, league, seed: int, year: int, me: int) -> "Board":
+def hs_board(cfg, league, seed: int, year: int, me: int, weeks: int = c9.HS_WEEKS) -> "Board":
     rng = stream(seed, year, 2)
     new_staffs(league, seed, year, me)
     spots = freshman_spots(league, seed, year)
@@ -270,7 +276,7 @@ def hs_board(cfg, league, seed: int, year: int, me: int) -> "Board":
     arms = int(round(n * N_ARMS / (N_BATS + N_ARMS)))
     ps = _drawn(cfg, league, rng, lambda r: "Fr", {"bat": n - arms, "pit": arms})
     share = np.bincount([bucket(p) for p in ps], minlength=len(BUCKETS)) / len(ps)
-    return Board(cfg, league, "hs", ps, _split_need(rng, spots, share), rng, me, c9.HS_WEEKS)
+    return Board(cfg, league, "hs", ps, _split_need(rng, spots, share), rng, me, weeks)
 
 
 def portal_board(cfg, league, seed: int, year: int, me: int, entrants: list, need: np.ndarray) -> "Board":
@@ -294,7 +300,7 @@ def portal_board(cfg, league, seed: int, year: int, me: int, entrants: list, nee
     have = np.bincount([bucket(p) for p in es], minlength=len(BUCKETS)) if es else np.zeros(len(BUCKETS))
     more = np.maximum(want - have, 0)
     drawn = _drawn(cfg, league, rng, lambda r: "So" if r.random() < c9.JUCO_CLASS["So"] else "Jr",
-                   {"bat": int(math.ceil(more[:3].sum() * 1.6)), "pit": int(math.ceil(more[3]))}) if more.sum() else []
+                   {"bat": int(math.ceil(more[:-1].sum() * 1.6)), "pit": int(math.ceil(more[-1]))}) if more.sum() else []
     got = np.zeros(len(BUCKETS))
     for p in drawn:
         b = bucket(p)
@@ -325,6 +331,7 @@ class Board:
             now[m] = (a - a.mean()) / (a.std() or 1.0)
             later[m] = (b - b.mean()) / (b.std() or 1.0)
         mix = (1 - c9.VALUE_POTENTIAL) * now + c9.VALUE_POTENTIAL * later
+        mix = mix - np.array([c9.RELIEVER_DISCOUNT if p.side == "pit" and not p.starter else 0.0 for p in players])
         self.v = np.zeros(n, np.float32)
         for pit in (False, True):
             m = side == pit
@@ -407,9 +414,12 @@ class Board:
         self.err_now, self.err_pot = rng.standard_normal((n, 8)).astype(np.float32), rng.standard_normal((n, 8)).astype(np.float32)
         self.plan: dict = {}                                              # recruit -> {"acts": [...], "pitch": category}
         self.offers: dict = {}                                            # recruit -> {"sch", "nil"}
+        self.passed: set = set()                                          # recruits the user told his staff to leave alone
         self.done_acts: dict = {}                                         # (recruit, action) -> times
         self.log: list = []
-        self.auto = False
+        self.assist = True                                                # the staff works the user's unspent hours the way every AI staff works its own
+        self.budget = None                                                # {"sch", "nil"} for his offers; None: no limit
+        self.visit_week = 1 if kind == "portal" else min(c9.VISIT_WEEK, max(1, int(weeks) // 3))
         self.seed = int(rng.integers(2 ** 62))
 
     def _playing_time(self, league, now) -> np.ndarray:
@@ -434,8 +444,7 @@ class Board:
     def _open(self) -> np.ndarray:
         """(recruit, column): that program still has room for him."""
         o = self.need[self.cand.astype(int), self.bucket[:, None].astype(int)] > 0
-        if not self.auto:
-            o[:, MINE] = self.signed_mine() < c9.CLASS_MAX
+        o[:, MINE] = self.signed_mine() < c9.CLASS_MAX
         return o
 
     def mine(self) -> list:
@@ -458,9 +467,8 @@ class Board:
         free = self.to < 0
         t, open_ = self.total(), self._open()
         events = []
-        self._ai_week(rng, free, t, open_)
-        if not self.auto:
-            events += self._my_week(rng)
+        self._ai_week(rng, free, t, open_)                                 # before the user's own week: his leftover hours are his staff's
+        events += self._my_week(rng)
         events += self._decide(rng)
         self.log += events
         if self.week >= self.weeks:
@@ -477,8 +485,10 @@ class Board:
     def _ai_week(self, rng, free, t, open_) -> None:
         n, K = t.shape
         ok = open_ & free[:, None]
-        if not self.auto:
-            ok[:, MINE] = False
+        # his staff has what an AI staff has: the recruits who list his school, at the positions with room
+        ok[:, MINE] &= self.assist & self.on_list & (self.need[self.me, self.bucket.astype(int)] > 0)
+        ok[[i for i in self.plan], MINE] = False                           # the user's own targets are his
+        ok[[i for i in self.passed], MINE] = False
         rest = np.where(self._counts(), t, -np.inf)
         s = np.sort(rest, axis=1)
         best, second = s[:, -1][:, None], s[:, -2][:, None]
@@ -499,14 +509,16 @@ class Board:
         r, j, sch = r[take], j[take], sch[take]
         self.offered[r, j] = True
         count = np.bincount(sch, minlength=len(self.level))
-        h = np.minimum(self._hours()[sch] / count[sch], c9.RECRUIT_CAP * (c9.PORTAL_PACE if self.kind == "portal" else 1.0))
+        hrs = self._hours()
+        hrs[self.me] = max(hrs[self.me] - self.used_hours(), 0)
+        h = np.minimum(hrs[sch] / count[sch], c9.RECRUIT_CAP * (c9.PORTAL_PACE if self.kind == "portal" else 1.0))
         self.bank[r, j] += h
         self._spend(r, j)
 
     def _spend(self, r, j) -> None:
         """The hours a staff has put into a recruit buy the same visits and pitches the user's do."""
         A = c9.ACTIONS
-        if self.week >= (c9.VISIT_WEEK if self.kind == "hs" else 1):
+        if self.week >= self.visit_week:
             v = ~self.visited[r, j] & (self.bank[r, j] >= A["visit"]["hours"])
             rr, jj = r[v], j[v]
             self.points[rr, jj] += A["visit"]["points"] * self.u[rr, jj]
@@ -527,8 +539,7 @@ class Board:
     def _counts(self) -> np.ndarray:
         """The schools a recruit is really weighing: his list, and the user's once it is in the running."""
         c = np.ones(self.base.shape, bool)
-        if not self.auto:
-            c[:, MINE] = self.in_it()
+        c[:, MINE] = self.in_it()
         return c
 
     # ---- the user's week ---------------------------------------------------------------------------------------------------------
@@ -584,8 +595,8 @@ class Board:
         if "visit" in acts:
             if self.visited[i, MINE]:
                 raise ValueError("he has already visited")
-            if self.kind == "hs" and self.week + 1 < c9.VISIT_WEEK:
-                raise ValueError(f"visits open in week {c9.VISIT_WEEK}")
+            if self.week + 1 < self.visit_week:
+                raise ValueError(f"visits open in week {self.visit_week}")
         if "pitch" in acts and pitch not in CAT:
             raise ValueError("choose what to pitch")
         cap = c9.RECRUIT_CAP * (c9.PORTAL_PACE if self.kind == "portal" else 1.0)
@@ -627,10 +638,32 @@ class Board:
             raise ValueError("he has committed")
         if sch not in c9.OFFER_STEPS or nil < 0:
             raise ValueError("offer 0, 25, 50, 75 or 100% of a scholarship")
+        old = self.offers.get(i, {"sch": 0.0, "nil": 0.0})
+        if self.budget is not None:
+            sch0, nil0 = self.promised()
+            if sch > old["sch"] and sch0 - old["sch"] + sch > self.budget["sch"] + 1e-6:
+                raise ValueError(f"that is over your scholarship budget ({max(self.budget['sch'] - sch0 + old['sch'], 0):.2f} left)")
+            if nil > old["nil"] and nil0 - old["nil"] + nil > self.budget["nil"] + 1:
+                raise ValueError(f"that is over the collective's budget (${max(self.budget['nil'] - nil0 + old['nil'], 0):,.0f} left)")
         self.withdraw(i)
+        self.passed.discard(i)
         self.offers[i] = {"sch": float(sch), "nil": float(nil), "pts": self.offer_points(i, sch, nil)}
         self.points[i, MINE] += self.offers[i]["pts"]
         self.offered[i, MINE] = True
+
+    def promised(self) -> tuple:
+        """(scholarships, NIL) in the user's offers, open and accepted."""
+        return sum(o["sch"] for o in self.offers.values()), sum(o["nil"] for o in self.offers.values())
+
+    def drop(self, i: int) -> None:
+        """Stop recruiting him: no work, no offer, and the staff leaves him alone."""
+        self._check(i)
+        if self.to[i] >= 0:
+            raise ValueError("he has committed")
+        self.plan.pop(i, None)
+        self.withdraw(i)
+        self.offered[i, MINE] = False
+        self.passed.add(int(i))
 
     def withdraw(self, i: int) -> None:
         old = self.offers.pop(int(i), None)
@@ -651,7 +684,7 @@ class Board:
         ev = []
         for i in sorted(np.nonzero(go)[0], key=lambda i: (-self.v[i], i)):       # the best first, while there is room
             s_ = int(self.cand[i, j[i]])
-            if s_ == self.me and not self.auto:
+            if s_ == self.me and i in self.offers:
                 if self.signed_mine() >= c9.CLASS_MAX:
                     continue
             elif self.need[s_, self.bucket[i]] <= 0:
@@ -668,13 +701,13 @@ class Board:
         self.need[tid, self.bucket[i]] -= 1
         if tid != self.me:
             self.withdraw(i)
+            self.passed.discard(i)
         self.plan.pop(i, None)
 
     def close(self, rng=None) -> None:
         """Signing day: the programs with room left take the best players still available who would come."""
         if self.closed:
             return
-        me_open = self.auto
         t = self.total()
         for i in np.argsort(-self.v, kind="stable"):
             if self.to[i] >= 0:
@@ -682,8 +715,8 @@ class Board:
             b = self.bucket[i]
             for j in np.argsort(-t[i], kind="stable"):
                 s_ = int(self.cand[i, j])
-                if s_ == self.me and not me_open:
-                    if self.offered[i, MINE] and self.signed_mine() < c9.CLASS_MAX:
+                if s_ == self.me and (i in self.offers or not self.assist or int(i) in self.passed):
+                    if i in self.offers and self.signed_mine() < c9.CLASS_MAX:
                         self._commit(int(i), s_)
                         break
                     continue
@@ -694,12 +727,15 @@ class Board:
         for b in range(len(BUCKETS)):
             left = [int(i) for i in np.argsort(-self.v, kind="stable") if self.to[i] < 0 and self.bucket[i] == b]
             for s_ in by_level:
-                if s_ == self.me and not me_open:
+                if s_ == self.me and not self.assist:
                     continue
                 while self.need[s_, b] > 0 and left:
                     self._commit(left.pop(0), int(s_))
         self.closed = True
         self.plan = {}
+        spare = [int(i) for i in np.nonzero(self.to < 0)[0] if self.players[i].uid < 0]
+        for i in spare[c9.KEEP_UNSIGNED:]:                                # the unsigned players nobody will need again (saves stay small)
+            self.players[i] = None
 
     def signees(self) -> dict:
         """tid -> the players who signed (copies kept by the board), in uid-free pool order."""
@@ -721,22 +757,22 @@ def entrants(league, plan: dict, kept=()) -> list:
 
 def openings(league, plan: dict, signed: dict, kept=()) -> np.ndarray:
     """(program, position group): roster spots left after the leavers go and the signed class arrives."""
-    need = np.zeros((len(league.teams), len(BUCKETS)), int)
-    want_bats = np.zeros((len(league.teams), 3))
-    for t in league.teams:
-        for p in t.batters:
-            want_bats[t.tid, bucket(p)] += 1
+    P = BUCKETS.index("P")
+    have = np.zeros((len(league.teams), len(BUCKETS)), int)
     for p in league.players:
-        if p.year == "5th" or not (plan[p.pid]["stays"] or p.pid in kept):
-            need[p.team, bucket(p)] += 1
+        if p.year != "5th" and (plan[p.pid]["stays"] or p.pid in kept):
+            b = BUCKETS.index(c9.BUCKET_OF[getattr(p, "fpos", "") or "dh"]) if p.pos == "dh" else bucket(p)
+            have[p.team, b] += 1
     for tid, ps in signed.items():
         for p in ps:
-            need[tid, bucket(p)] -= 1
-    # a surplus in one bats' group covers another's opening
-    for row in need:
-        for a in range(3):
-            while row[a] < 0 and row[:3].max() > 0:
-                row[int(np.argmax(row[:3]))] -= 1; row[a] += 1
+            have[tid, bucket(p)] += 1
+    want = np.array([c9.ROSTER_PLAN.get(b, N_ARMS) for b in BUCKETS])
+    need = np.maximum(want - have, 0)
+    for row, got in zip(need, have):                                     # a surplus at one position leaves less room at another
+        room = max(N_BATS - int(got[:P].sum()), 0)
+        while row[:P].sum() > room:
+            full = np.where(row[:P] > 0, (got + row)[:P] / want[:P], -1.0)
+            row[int(np.argmax(full))] -= 1
     return need
 
 
@@ -747,5 +783,5 @@ def run_offseason(cfg, league, plan: dict, hs: Board, portal: Board, rng, kept=(
     for b in (hs, portal):
         for tid, ps in b.signees().items():
             came.setdefault(tid, []).extend(ps)
-    walk = sorted((p for b in (hs, portal) for i, p in enumerate(b.players) if b.to[i] < 0 and p.uid < 0), key=lambda p: -float(raw_value(p.side, p.z)))
+    walk = sorted((p for b in (hs, portal) for i, p in enumerate(b.players) if p is not None and b.to[i] < 0 and p.uid < 0), key=lambda p: -float(raw_value(p.side, p.z)))
     return roster.apply_recruited(cfg, league, plan, came, walk, rng, kept=kept, hold=hold, c9=c9)
