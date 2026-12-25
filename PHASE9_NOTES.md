@@ -33,7 +33,7 @@ class during the season and one transfer portal after Omaha. The user has the sa
 - `scripts/build_position_profiles.py` measures how each position's hitters and base stealers differ from their own teammates in the 2025 play-by-play (190,000 plate appearances; `data/phase10/position_profiles.json`, B). Center fielders and shortstops run, right fielders and first basemen hit, catchers do neither, second basemen make contact without power.
 - `engine/positions.py` `shape` hands out the positions of each team's regulars and bench again by fit. Every player keeps his bat, legs and glove, so no league total can move. `scripts/solve_positions.py` solves the weights that reproduce the profiles (worst miss .08 SD).
 - The Glove rating is absolute now: errors read it against the average glove at the position. A first baseman moved to shortstop makes errors.
-- Used by dynasties (new ones at the start, everyone's recruits after that) and not by the reports' leagues, so no gate moves. A bat is judged against his position's average when recruits are ranked, players are cut and the draft picks.
+- Used by dynasties (new ones at the start, everyone's recruits after that) and not by the reports' leagues, so no gate moves.  A dynasty still equals the engine's own season game for game: `simulate_season(prepare=...)` gives the engine the same shaped players. A bat is judged against his position's average when recruits are ranked, players are cut and the draft picks.
 
 ## Wider development (2026-12-24)
 - `scripts/fit_development_spread.py`: true talent strays from the class's mean change by about 5 rating points a year (year-to-year correlations; 9 by the raw spread, which holds role and schedule too). The game had 1.8. `DEV_SD_POINTS` is now 2.0 lasting and 4.5 luck.
