@@ -42,6 +42,14 @@ def _dyn_rows(d: dm.Dynasty):
     return reg, post
 
 
+def _dynasty_players(cfg, seed):
+    """What a new dynasty does to the drawn league before the first game: players take the positions that fit them
+    (engine/positions.py, 2026-12-24), from the dynasty's own stream. The engine's season gets the same players."""
+    from engine import positions
+    from program import recruiting as rc
+    return lambda league: positions.shape(cfg, league, rc.stream(seed, 0, 6))
+
+
 def test_dynasty_equals_the_engines_season_run():
     cfg = phase2.load()
     seed = 7
@@ -49,7 +57,7 @@ def test_dynasty_equals_the_engines_season_run():
     d.start(TID)
     d.advance("end", pause_mine=False)
     assert d.stage == "done" and d.pending is None
-    ref = season.simulate_season(cfg, seed, cancellations=phase7.DYNASTY_CANCELLATIONS)     # dynasty play: no canceled games (2026-11-26)
+    ref = season.simulate_season(cfg, seed, cancellations=phase7.DYNASTY_CANCELLATIONS, prepare=_dynasty_players(cfg, seed))     # dynasty play: no canceled games (2026-11-26)
     reg, post = _dyn_rows(d)
     assert reg == ref["games"]
     assert post == ref["post"]["games"]
@@ -63,6 +71,7 @@ def _reference_season(cfg, seed, tid, n_scripted):
     ss = np.random.SeedSequence(seed)
     s_league, s_sched, s_games = ss.spawn(3)
     league = build_league(cfg, np.random.Generator(np.random.PCG64(s_league)))
+    _dynasty_players(cfg, seed)(league)
     schedule = make_schedule(cfg, league, np.random.Generator(np.random.PCG64(s_sched)))
     s_cancel, s_post, s_len = ss.spawn(3)
     dropped = schedule_mask(schedule, len(league.teams), np.random.Generator(np.random.PCG64(s_len)))

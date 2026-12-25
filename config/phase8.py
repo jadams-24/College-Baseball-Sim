@@ -168,10 +168,16 @@ DEV_TOOLS = {"glove":   {"Fr": 2.0, "So": 1.5, "Jr": 1.0, "Sr": 0.5},
              "arm":     {"Fr": 1.5, "So": 1.0, "Jr": 0.5, "Sr": 0.0},
              "stamina": {"Fr": 2.0, "So": 1.5, "Jr": 1.0, "Sr": 0.5},
              "speed":   {"Fr": 0.5, "So": 0.5, "Jr": 0.0, "Sr": 0.0}}
-DEV_TOOL_SPREAD = {"glove": 1.0, "arm": 1.0, "stamina": 1.0, "speed": 0.3}     # GUESS: each tool's individual part, as a share of DEV_SD_POINTS
-DEV_SD_POINTS = {"potential": 1.0,    # GUESS: SD across players of a player's own yearly gain beyond his class's, rating points a year, fixed for his career (his potential)
-                 "year": 1.5}         # GUESS: SD of one offseason's noise around it, rating points
-POTENTIAL_BAND = 4                    # display: a potential rating is shown as a range of +- this many points (fog; scouting narrows it in Phase 9)
+DEV_TOOL_SPREAD = {"glove": 0.5, "arm": 0.5, "stamina": 0.5, "speed": 0.1}     # GUESS: each tool's individual part, as a share of DEV_SD_POINTS
+# How far a player strays from his class's mean gain in a year: about 5 rating points by the year-to-year correlations of the
+# same data, 9 by the raw spread of the changes, which also holds his role and schedule (scripts/fit_development_spread.py, C;
+# raised from a guessed 1.8 on 2026-12-24). The lower one is used.
+DEV_SD_POINTS = {"potential": 2.0,    # SD across players of a player's own yearly gain, fixed for his career (his potential).  GUESS: how the 5 points split between the two
+                 "year": 4.5}         # SD of one offseason's luck around it
+# A league without recruiting (engine.roster apply_offseason: tests and reports; no dynasty since 2026-12-24) keeps the smaller spread
+# its newcomers were balanced for: this share of DEV_SD_POINTS.
+DRAWN_DEV = 0.35
+POTENTIAL_BAND = 4                    # display: a potential rating is shown as a range of +- this many points x the square root of his seasons left: booms and busts
 _DEV = None
 
 

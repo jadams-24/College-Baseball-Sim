@@ -11,6 +11,7 @@ from app.world import BAT_RATINGS, PIT_RATINGS, POS_LABEL, staff
 from config import phase8, phase9 as c9
 from program import recruiting as rc
 
+MOVER = 2.5                      # news: a mean change of this many rating points over his developed ratings
 ROWS = 60                       # rows a page of the board
 LABEL = dict(schools.LABELS, playing_time="Playing Time", proximity="Proximity to Home")
 
@@ -46,6 +47,12 @@ def name_players(d) -> None:
     rng = rc.stream(d.seed, 0, 5)
     for p in d.league.players:
         p.name = rc.new_name(rng)
+
+
+def shape_players(d) -> None:
+    """A new dynasty's players take the positions that fit them (engine/positions.py)."""
+    from engine import positions
+    positions.shape(d.cfg, d.league, rc.stream(d.seed, 0, 6))
 
 
 def _say(d, b, events: list) -> None:
@@ -383,3 +390,20 @@ def hub_json(d) -> dict | None:
     b = r["portal"] or r["hs"]
     h = head(d, b)
     return {"ready": True, "kind": b.kind, "week": h["week"], "weeks": h["weeks"], "closed": h["closed"], "hours": h["hours"], "signed": h["signed"], "need": sum(x["need"] for x in h["need"]), "class_rank": h["class_rank"], "targets": h["targets"]}
+
+
+def movers(d, uids: set) -> list:
+    """The returning players who changed the most over the offseason, for the news: at most two breakouts and two steps back."""
+    from app.dynasty import _dev_json
+    rows = []
+    for p in d.team.batters + staff(d.team):
+        dv = _dev_json(p) if p.uid in uids else None
+        if dv and dv["last"]:
+            x = sum(dv["last"].values()) / len(dv["last"])
+            best = (max if x > 0 else min)(dv["last"], key=lambda k: dv["last"][k])
+            rows.append((x, p.uid, p, best, dv["last"][best]))
+    rows.sort(key=lambda r: (r[0], r[1]))
+    name = lambda k: k.replace("_", " ").replace("avoid k", "avoiding strikeouts")
+    up = [f"Breakout: {p.year} {pos_label(p)} {p.name} came back much better, up {v:.0f} in {name(k)}." for x, _, p, k, v in rows[::-1][:2] if x >= MOVER]
+    down = [f"Step back: {p.year} {pos_label(p)} {p.name} lost ground over the offseason, down {-v:.0f} in {name(k)}." for x, _, p, k, v in rows[:2] if x <= -MOVER]
+    return up + down

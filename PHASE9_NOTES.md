@@ -29,5 +29,16 @@ class during the season and one transfer portal after Omaha. The user has the sa
 
 **Found on the way.** The user's staff first worked any recruit in the country while AI staffs work only recruits who list them: left alone, a bottom program climbed into the top 40. It now follows the AI staffs' rule (`Board.on_list`).
 
-## Not in this version, still in the 9A plan
-Position-shaped players, and bigger, less certain development. Both change the engine's calibrated draws and need the full gates.
+## Players shaped like their positions (2026-12-24)
+- `scripts/build_position_profiles.py` measures how each position's hitters and base stealers differ from their own teammates in the 2025 play-by-play (190,000 plate appearances; `data/phase10/position_profiles.json`, B). Center fielders and shortstops run, right fielders and first basemen hit, catchers do neither, second basemen make contact without power.
+- `engine/positions.py` `shape` hands out the positions of each team's regulars and bench again by fit. Every player keeps his bat, legs and glove, so no league total can move. `scripts/solve_positions.py` solves the weights that reproduce the profiles (worst miss .08 SD).
+- The Glove rating is absolute now: errors read it against the average glove at the position. A first baseman moved to shortstop makes errors.
+- Used by dynasties (new ones at the start, everyone's recruits after that) and not by the reports' leagues, so no gate moves.  A dynasty still equals the engine's own season game for game: `simulate_season(prepare=...)` gives the engine the same shaped players. A bat is judged against his position's average when recruits are ranked, players are cut and the draft picks.
+
+## Wider development (2026-12-24)
+- `scripts/fit_development_spread.py`: true talent strays from the class's mean change by about 5 rating points a year (year-to-year correlations; 9 by the raw spread, which holds role and schedule too). The game had 1.8. `DEV_SD_POINTS` is now 2.0 lasting and 4.5 luck.
+- Potential is shown as a wider range the more seasons a player has left. The recruit pools are drawn a little narrower, because careers now spread talent by themselves.
+- After the offseason the news names the user's biggest breakouts and steps back.
+- Glove, arm and stamina keep about the size of change they had (no data).
+
+**Long run (2 dynasties x 12 years, `reports/programs.md`).** Win pct correlation .61 one year apart and .35 eight years apart (real .59 and .37); 11 different champions in 12 years in each; runs per game 6.65 to 6.92, settled from year 5. `POOL_CORRECTION` is .15: at .7 the pools overshot and homers and runs cycled.

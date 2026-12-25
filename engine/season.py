@@ -21,13 +21,17 @@ from engine.manager import Manager
 from engine.schedule import make_schedule
 
 
-def simulate_season(cfg: Phase2Config, seed: int, cancellations: bool = True) -> dict:
+def simulate_season(cfg: Phase2Config, seed: int, cancellations: bool = True, prepare=None) -> dict:
     """cancellations=False plays every scheduled game (dynasty play, config.phase7.DYNASTY_CANCELLATIONS); the
     default, with the real rates by month, is what every report and gate runs. The cancellation draw has its own
-    stream, so every other game's seed is the same either way."""
+    stream, so every other game's seed is the same either way.
+    prepare(league) changes the drawn league before anything is played: dynasty play shapes its players like their
+    positions (engine/positions.py). None, the default, is what every report and gate runs."""
     ss = np.random.SeedSequence(seed)
     s_league, s_sched, s_games = ss.spawn(3)
     league = build_league(cfg, np.random.Generator(np.random.PCG64(s_league)))
+    if prepare is not None:
+        prepare(league)
     schedule = make_schedule(cfg, league, np.random.Generator(np.random.PCG64(s_sched)))
     world = phase7.on("world")
     if world:

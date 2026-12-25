@@ -409,7 +409,9 @@ def run_draft(cfg, league, rng) -> dict:
     d = phase8.draft()
     nd = NormalDist()
     score = {}
-    for side, value in (("bat", lambda p: _bat_value(cfg, p)), ("pit", _PIT_QUALITY)):
+    from engine.positions import mean_value
+    shaped = {q: mean_value(cfg, q) if getattr(league, "shaped", False) else 0.0 for q in {p.pos for p in league.players}}       # a bat for his position
+    for side, value in (("bat", lambda p: _bat_value(cfg, p) - shaped[p.pos]), ("pit", _PIT_QUALITY)):
         pool = sorted((p for p in league.players if p.side == side), key=lambda p: (value(p), p.pid))
         for k, p in enumerate(pool):
             score[p.pid] = nd.inv_cdf((k + ONE_HALF) / len(pool)) + phase8.DRAFT_NOISE_SD * float(rng.standard_normal())
@@ -471,15 +473,15 @@ def advance_year(cfg, league, rng, usage=None, records=None) -> dict:
     return apply_offseason(cfg, league, plan, np.random.Generator(np.random.PCG64(s_apply)), records=records)
 
 
-def _develop(scale, p, cmean, ysd, tools, ynoise: float, devr) -> None:
-    """One offseason of a player who was in Division I last season: his class's mean gain, his own rate and noise."""
+def _develop(scale, p, cmean, ysd, tools, ynoise: float, devr, own: float = 1.0) -> None:
+    """One offseason of a player who was in Division I last season: his class's mean gain, his own rate (times `own`) and noise."""
     noise = ysd[p.side] * devr.standard_normal(len(RATES))
     before = dict(p.ratings)
-    _set_z(scale, p, np.asarray(p.z, float) + cmean[p.side][p.year] + (p.dev if getattr(p, "dev", None) is not None else 0.0) + noise)
+    _set_z(scale, p, np.asarray(p.z, float) + cmean[p.side][p.year] + (own * p.dev if getattr(p, "dev", None) is not None else 0.0) + noise)
     own_t = getattr(p, "dev_tools", None) or {}
     for k in sorted(phase8.DEV_TOOLS):
         if k in p.ratings:
-            tools.add(p, k, phase8.DEV_TOOLS[k][p.year] + own_t.get(k, 0.0) + ynoise * phase8.DEV_TOOL_SPREAD[k] * float(devr.standard_normal()))
+            tools.add(p, k, phase8.DEV_TOOLS[k][p.year] + own * own_t.get(k, 0.0) + ynoise * phase8.DEV_TOOL_SPREAD[k] * float(devr.standard_normal()))
     p.last_dev = {k: float(p.ratings[k] - before[k]) for k in p.ratings if k != "hold"}
 
 
@@ -522,14 +524,14 @@ def apply_offseason(cfg, league, plan: dict, rng, kept=(), hold=(), records=None
     dev_on = phase8.on("development")
     devr = np.random.Generator(np.random.PCG64(s_dev))
     cmean = {side: _class_mean(side) for side in ("bat", "pit")}
-    ysd = {side: _dev_sd(scale, side, "year") for side in ("bat", "pit")}
-    tools, ynoise = _Tools(scale), phase8.DEV_SD_POINTS["year"]
+    ysd = {side: phase8.DRAWN_DEV * _dev_sd(scale, side, "year") for side in ("bat", "pit")}
+    tools, ynoise = _Tools(scale), phase8.DRAWN_DEV * phase8.DEV_SD_POINTS["year"]
     for p in league.players:
         if p.pid in going:
             left_year[p.pid] = p.year
         else:
             if dev_on:                                                   # a returner's season-to-season change
-                _develop(scale, p, cmean, ysd, tools, ynoise, devr)
+                _develop(scale, p, cmean, ysd, tools, ynoise, devr, phase8.DRAWN_DEV)
             p.year = CLASSES[CLASSES.index(p.year) + 1]
             out["returned"] += 1
     # the newcomers' class mix, by tier: in proportion to each class's shortfall against the rosters' shares once
@@ -626,7 +628,7 @@ def _arrive(n, dev_on: bool, cmean: dict, tools) -> None:
     """A transfer arrives with his earlier seasons' gains."""
     if dev_on and n.year != CLASSES[0]:
         k = CLASSES.index(n.year)
-        own = n.dev if getattr(n, "dev", None) is not None else 0.0
+        own = phase8.DRAWN_DEV * n.dev if getattr(n, "dev", None) is not None else 0.0
         n.z = np.asarray(n.z, float) + sum(cmean[n.side][c] + own for c in CLASSES[:k])
         own_t = getattr(n, "dev_tools", None) or {}
         for tk in sorted(phase8.DEV_TOOLS):
@@ -828,12 +830,13 @@ def _cover(t, tools, cost: float) -> None:
     """Every fielding position has a player: a DH goes back to his position, then the weakest surplus bat of the nearest
     position group moves over, at a cost in glove."""
     from engine.league import FIELD_POSITIONS
+    from engine.positions import move_to
     near = {"c": ("3b", "1b", "lf", "rf", "2b", "ss", "cf"), "1b": ("3b", "lf", "rf", "2b", "ss", "cf", "c"), "2b": ("ss", "3b", "1b", "cf", "lf", "rf", "c"),
             "3b": ("ss", "2b", "1b", "lf", "rf", "cf", "c"), "ss": ("2b", "3b", "cf", "1b", "lf", "rf", "c"), "lf": ("rf", "cf", "1b", "3b", "2b", "ss", "c"),
             "cf": ("rf", "lf", "ss", "2b", "3b", "1b", "c"), "rf": ("lf", "cf", "1b", "3b", "2b", "ss", "c")}
     for p in t.batters:
         if p.pos == "dh":
-            p.pos = getattr(p, "fpos", "") or "1b"
+            move_to(p, getattr(p, "fpos", "") or "1b")
     for pos in FIELD_POSITIONS:
         if any(p.pos == pos for p in t.batters):
             continue
@@ -841,7 +844,7 @@ def _cover(t, tools, cost: float) -> None:
             have = [p for p in t.batters if p.pos == q]
             if len(have) > 1:
                 p = min(have, key=lambda p: (float(p.z @ recruited_fit()["value"]["bat"]), p.uid))
-                p.pos = pos
+                move_to(p, pos)
                 tools.add(p, "glove", -cost)
                 break
 
@@ -879,9 +882,10 @@ def _seat(cfg, t, scale) -> None:
 
 
 def keep_value(cfg, p, upside: float) -> float:
-    """What a staff keeps a player for: his present value and part of his upside (an AI program's cuts)."""
+    """What a staff keeps a player for: his present value for his position and part of his upside (an AI program's cuts)."""
     if p.side == "bat":
-        now = float(np.asarray(p.z, float) @ recruited_fit()["value"]["bat"])
+        from engine.positions import mean_value
+        now = float(np.asarray(p.z, float) @ recruited_fit()["value"]["bat"]) - mean_value(cfg, getattr(p, "fpos", "") or p.pos if p.pos == "dh" else p.pos)
         w = recruited_fit()["value"]["bat"]
     else:
         now, w = float(_PIT_QUALITY(p)), recruited_fit()["value"]["pit"]
@@ -940,6 +944,7 @@ def apply_recruited(cfg, league, plan: dict, arrivals: dict, walk_ons: list, rng
         came.setdefault(tid, []).append(p)
         return p
     league.camps, league.recruited = {}, True
+    league.shaped = True                                                  # the newcomers are (engine/positions.py)
     for t in league.teams:
         slots = {"bat": sorted(p.pid for p in t.batters), "pit": sorted(p.pid for p in _staff(t))}
         back = {"bat": [p for p in t.batters if p.pid not in going], "pit": [p for p in _staff(t) if p.pid not in going]}

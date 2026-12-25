@@ -207,6 +207,7 @@ def new_name(rng) -> str:
 
 def _drawn(cfg, league, rng, year_of, n_by_side) -> list:
     """Players of a fresh league as recruits: `n_by_side` of each side, at the pool's talent level, with a home and a name."""
+    from engine import positions
     from engine.league import build_league
     from engine.ratings import RatingScale
     from engine.roster import _set_z, _Tools
@@ -216,6 +217,7 @@ def _drawn(cfg, league, rng, year_of, n_by_side) -> list:
     left = dict(n_by_side)
     while any(v > 0 for v in left.values()):
         donor = build_league(cfg, np.random.Generator(np.random.PCG64(np.random.SeedSequence(int(rng.integers(2 ** 62))))))
+        positions.shape(cfg, donor, rng)
         for side in ("bat", "pit"):
             ps = [p for p in donor.players if p.side == side]
             mid = np.mean([p.z for p in ps], axis=0)
@@ -226,7 +228,7 @@ def _drawn(cfg, league, rng, year_of, n_by_side) -> list:
                 p.year = year_of(rng)
                 p.starter = side == "pit" and p.group != "rp"
                 if p.pos == "dh":
-                    p.pos = "1b" if rng.random() < 0.6 else "lf"
+                    positions.move_to(p, "1b" if rng.random() < 0.6 else "lf")
                 p.team, p.pid, p.uid, p.last_dev = -1, -1, -1, None
                 p.home = _home(rng)
                 p.name = new_name(rng)
@@ -293,7 +295,8 @@ def portal_board(cfg, league, seed: int, year: int, me: int, entrants: list, nee
             q.home = _home(rng, i["state"] if rng.random() < i["in_state_p"] else None)
         q.starter = q.side == "pit" and (q.group != "rp" or getattr(q, "starter", False))
         if q.pos == "dh":
-            q.pos = getattr(q, "fpos", "") or "1b"
+            from engine.positions import move_to
+            move_to(q, getattr(q, "fpos", "") or "1b")
         es.append(q)
     opens = np.maximum(need, 0).sum(axis=0)
     want = np.maximum(opens * c9.PORTAL_SURPLUS, np.bincount([bucket(p) for p in es], minlength=len(BUCKETS)) + c9.JUCO_POOL * opens / max(opens.sum(), 1))
@@ -323,10 +326,13 @@ class Board:
         up = np.array([upside_z(p) for p in players], float)
         now, later = np.zeros(n), np.zeros(n)
         self.sd = {}
+        from engine.positions import mean_value
+        self._at = {q: mean_value(cfg, q) for q in FIELD}
+        spot = np.array([self._at.get(p.pos, 0.0) for p in players])                   # a bat is judged against his position's
         for pit, name in ((False, "bat"), (True, "pit")):
             m = side == pit
             w = _bat_weights() if name == "bat" else ARM_WEIGHTS
-            a, b = z[m] @ w, up[m] @ w
+            a, b = z[m] @ w - spot[m], up[m] @ w - spot[m]
             self.sd[name] = (float(a.mean()), float(a.std() or 1.0))
             now[m] = (a - a.mean()) / (a.std() or 1.0)
             later[m] = (b - b.mean()) / (b.std() or 1.0)
@@ -430,7 +436,7 @@ class Board:
             for p in t.batters:
                 if p.year in ("Fr", "So") and p.pos in FIELD:
                     j = FIELD.index(p.pos)
-                    inc[t.tid, j] = max(inc[t.tid, j], (raw_value("bat", p.z) - self.sd["bat"][0]) / self.sd["bat"][1])
+                    inc[t.tid, j] = max(inc[t.tid, j], (raw_value("bat", p.z) - self._at[p.pos] - self.sd["bat"][0]) / self.sd["bat"][1])
             arms = sorted(((raw_value("pit", p.z) - self.sd["pit"][0]) / self.sd["pit"][1] for p in t.weekend_sp + t.midweek_sp + t.relievers if p.year in ("Fr", "So")), reverse=True)
             inc[t.tid, -1] = np.mean(arms[:5]) if arms else -1.0
         j = np.array([len(FIELD) if p.side == "pit" else FIELD.index(p.pos) for p in self.players])
