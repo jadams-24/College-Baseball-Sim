@@ -22,7 +22,7 @@ HS_SURPLUS = 1.25            # recruits per freshman roster spot in D1; the rest
 PORTAL_SURPLUS = 1.20        # portal players (entrants and junior college) per opening left after Omaha.  GUESS
 # The best arms and bats leave for pro ball and the weakest recruits never sign, so rosters end up more alike than the pools:
 # the pools are drawn this much wider than the calibrated league, which keeps the league's own spread of talent (fitted, scripts/check_recruiting.py)
-POOL_SPREAD = {"bat": 1.00, "pit": 1.21}
+POOL_SPREAD = {"bat": 1.05, "pit": 1.23}
 JUCO_POOL = 1050             # junior college players in the pool a year (JUCO to D1 about 900-1,100 a year, yardstick 7b, C)
 JUCO_CLASS = {"So": 0.35, "Jr": 0.65}    # class a junior college player arrives in ("enter mostly as juniors", PHASE8 yardstick 2; the split a GUESS)
 # Position groups a program recruits by
@@ -42,12 +42,12 @@ TOP_WEIGHT = (2.6, 1.8, 1.2)     # added to his first, second and third prioriti
 # Draft-level recruits (the top TOP_CLASS of the class) weigh Money and Draft Development this much more (owner decision 2026-10-08).  GUESS (size)
 DRAFT_LEVEL, DRAFT_LEVEL_X = 0.93, 2.5
 PROXIMITY_MILES = 350.0          # a school this far from home is worth 1/e of one next door.  GUESS, fitted to the 2025 in-state and 300-mile shares
-IN_STATE_BONUS = 0.20            # GUESS, same fit
+IN_STATE_BONUS = 0.45            # GUESS, same fit
 
 # ---- interest points ----------------------------------------------------------------------------------------------------
 APPEAL = 5.0                     # points from the grade card at a perfect fit.  GUESS
-LEVEL_UP, LEVEL_FREE = 14.0, 0.08    # points lost per squared step when the program is below his level by more than LEVEL_FREE
-LEVEL_DOWN = 14.0                # the same for a program well above his level: it is not looking at him
+LEVEL_UP, LEVEL_FREE = 15.0, 0.08    # points lost per squared step when the program is below his level by more than LEVEL_FREE
+LEVEL_DOWN = 15.0                # the same for a program well above his level: it is not looking at him
 LEVEL_MIX = 0.20                 # a program's level: this much its present team, the rest its lasting name (tradition, conference, brand, facilities).  GUESS
 STAFF_LEVEL, STAFF_CARRY = 0.70, 0.20       # an AI staff's selling: SDs of level it is worth, and its carry-over a year.  GUESS, fitted to the spread within tiers
 LEVEL_RANGE = 0.7                # how far apart the levels of the best and worst programs' usual recruits are, as a share of the whole class
@@ -103,6 +103,70 @@ NIL_ASK_FROM = 0.80              # recruits above this standing ask for NIL mone
 NIL_ASK_SHARE = 0.18             # the best recruit in the country asks for this share of a tier's typical collective.  GUESS
 KEEP_UNSIGNED = 400              # unsigned recruits kept after signing day, for walk-ons
 CLASS_MAX = 14                   # most high-school commitments a program can take (cuts follow if the roster is full)
+
+# ---- Install 9B: recruiting depth (2026-12-25) -----------------------------------------------------------------------------
+# Scouting services (fictional). Each opinion is his true standing (SDs) plus noise; `tools` is what it adds for loud velocity or
+# power, `skips` what it takes off a recruit who stays away from showcases, `home` where it sees best.  GUESS, all
+SERVICES = (
+    {"key": "index", "name": "Diamond Index", "about": "National. Loves velocity and power, and rarely sees kids who skip showcases.", "noise": 0.40, "tools": 0.35, "skips": 0.6, "home": None},
+    {"key": "roots", "name": "Grassroots Report", "about": "Goes everywhere, but is less precise.", "noise": 0.60, "tools": 0.0, "skips": 0.1, "home": None},
+    {"key": "sun", "name": "Sun Belt Prospects", "about": "Knows the warm states cold. A guess anywhere else.", "noise": 0.90, "tools": 0.10, "skips": 0.4, "home": "warm", "at_home": 0.30},
+    {"key": "north", "name": "Cold Front Scouting", "about": "Finds players in the North that others miss. A guess elsewhere.", "noise": 0.90, "tools": 0.0, "skips": 0.0, "home": "cold", "at_home": 0.30},
+)
+HERD = 0.45                      # SDs of error all the services share: they read each other.  GUESS
+WARM_BELOW, COLD_ABOVE = 36.0, 39.5     # latitude of a state's center of population
+SHOWCASE_P = {"warm": 0.85, "mid": 0.70, "cold": 0.50}      # share of recruits who go to showcases.  GUESS
+STAFFS_READ = 0.5                # share of the services' shared error that AI staffs believe: the players everyone misses are the hidden gems.  GUESS
+
+# Showcases: week, name, census regions, who is there, whether kids who skip the circuit come.  Fictional names.  GUESS, all
+SHOWCASES = (
+    (2, "Gulf Coast Arms Showcase", ("South",), "pit", False), (3, "Desert Classic", ("West",), "all", False), (4, "Northeast Open Tryout", ("Northeast",), "all", True),
+    (5, "Peach State Bats Showcase", ("South",), "bat", False), (6, "Great Lakes Open Tryout", ("Midwest",), "all", True), (7, "Pacific Arms Showcase", ("West",), "pit", False),
+    (8, "Plains Open Tryout", ("Midwest", "West"), "all", True), (9, "National Showcase", ("South", "West", "Midwest", "Northeast"), "all", False), (10, "Atlantic Seaboard Open Tryout", ("Northeast", "South"), "all", True),
+)
+SHOWCASE_HOURS, SHOWCASE_SIZE, SHOWCASE_FOG = 24, 110, 0.40       # GUESS
+
+# The user's coaches: who watches whom, how good his eye is and what he gets wrong.  GUESS, all
+COACHES = (("pitching", "Pitching coach"), ("hitting", "Hitting coach"), ("assistant", "Graduate assistant"))
+COACH_EYE = {"pitching": (0.6, 1.2), "hitting": (0.6, 1.2), "assistant": (1.0, 1.6)}      # multiplies the error of his reports
+BLIND = {"pit": (("stuff", 5.0, "overrates velocity"), ("control", -4.0, "is hard on wild arms"), ("movement", 4.0, "falls for a big breaking ball")),
+         "bat": (("power", 5.0, "falls for raw power"), ("speed", 5.0, "overrates runners"), ("contact", -4.0, "is hard on swing-and-miss"), ("eye", -4.0, "misses patient hitters"))}
+COACH_REGION_FOG = 1.4           # watching a recruit in a region he knows clears this much more of the fog
+COACH_LEAVES = 0.15              # chance an assistant moves on in an offseason
+
+# Pipelines: the states a program's players come from. Start: the real 2025 rosters by home state (B). Points for the size a GUESS
+PIPE_FULL = 0.12                 # this share of a roster from one other state is a full pipeline
+PIPE_POINTS = 0.45               # interest a full pipeline is worth with every recruit from that state
+PIPE_CARRY = 0.75                # how much of a pipeline carries over a year; the rest is the roster's present share
+
+# Official visits happen on weekends: what the weekend is worth to the visit (averages about 1 over a season).  GUESS, all
+VISIT_ROAD, VISIT_HOME, VISIT_WON = 0.85, 1.0, 0.25          # away or idle; at home; more when the home series is won
+VISITORS_MAX = 5                 # official visitors a weekend
+
+# Second thoughts: a verbal commitment binds nobody until signing day. Target: about one in eight reopens (12.5% of early D1 commitments, PBR, C)
+WAVER = 0.100                    # a week: a committed recruit has second thoughts for no reason.  Fitted to the target
+WAVER_BEHIND = 0.30              # more when another school now interests him more than his own.  GUESS
+DOUBT = (1.0, 4.5)               # points his school loses when it happens (uniform)
+FLIP_MARGIN = 0.1                # a rival must lead by this much a week later, or he stays.  GUESS
+
+# Next year's class: the juniors. Work on them carries over
+EARLY_ACTIONS = ("message", "call", "scout")
+EARLY_CARRY = 0.6                # share of the interest built early that is still there a year later.  GUESS
+BLOOM = 0.92                     # correlation of a recruit's talent as a junior and as a senior: late bloomers and early peaks.  GUESS
+
+# ---- the MLB draft and high-school signees ("current" ruleset: 20 rounds; spec Section 8) -----------------------------------
+DRAFT_ROUNDS, DRAFT_TEAMS = 20, 30
+HS_PICKS = 110                   # high-school players drafted a year.  GUESS (the 2025 draft less the yardstick's college picks; junior college and other picks fill the rest)
+HS_DRAFT_NOISE = 0.45            # SD of the scouts' error on a high-school player, in SDs of talent.  GUESS
+HS_SIGN = ((10, 0.97), (14, 0.80), (18, 0.55), (20, 0.20))      # up to this round, the share who sign (fan-compiled 2021-24 summary, spec 12.2, C)
+SLOT = (4.5e6, 1.6e6, 0.9e6, 0.62e6, 0.45e6, 0.35e6, 0.27e6, 0.22e6, 0.19e6, 0.18e6, 0.15e6)      # a typical bonus by round, the last for rounds 11-20 (2025 slots, rounded, C)
+DRAFT_NIL = 1.3                  # NIL worth his whole bonus cuts the chance that he signs to exp(-this).  GUESS
+DRAFT_GRADE = 0.20               # a program with an A+ for Draft Development cuts it by this share, an F raises it by it.  GUESS
+
+# ---- junior college and D2: the players Division I left behind ------------------------------------------------------------------
+LOWER_JUCO, LOWER_D2 = 260, 160      # unsigned recruits who go to junior college, and players the portal left who go to D2, a year.  GUESS
+LOWER_BACK = {"juco": 130, "d2": 70}     # most of them who come back into the portal a year, the best first.  GUESS
+LOWER_OPP = {"K": 0.12, "BB": 0.15, "HR": 0.12, "BABIP": 0.03}      # how much weaker the opposition is there, logit per rate (shown in stat lines only).  GUESS
 
 # ---- arrivals and the roster --------------------------------------------------------------------------------------------------
 WALK_ON = 0.6                    # a walk-on (an unfilled spot) is drawn this many SDs of talent below an average newcomer.  GUESS

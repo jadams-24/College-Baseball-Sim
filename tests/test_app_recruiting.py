@@ -168,3 +168,77 @@ def test_every_program_keeps_to_its_budget():
         rc.write_deals((b,), L)
         assert all(b.players[i].money["rev"] is None for i in b.mine())
     assert got[False] < got[True] - 0.05
+
+
+@pytest.fixture(scope="module")
+def spring():
+    cfg = phase2.load()
+    d = dm.Dynasty(cfg, 7, "t")
+    d.start(TID)
+    ar.ensure(d)
+    return cfg, d
+
+
+def test_one_week_of_hours_for_both_boards_and_the_showcase(spring):
+    _, d = spring
+    hs, jr = d.recruit["hs"], d.recruit["jr"]
+    i = int(np.argmin(jr.rank))
+    with pytest.raises(ValueError):
+        ar.act(d, "jr", i, "work", ["visit"])                         # juniors cannot visit
+    with pytest.raises(ValueError):
+        ar.act(d, "jr", i, "offer", sch=0.5)
+    ar.act(d, "jr", i, "work", ["scout", "message"])
+    assert hs.used_hours() == jr.used_hours() == c9.ACTIONS["scout"]["hours"] + c9.ACTIONS["message"]["hours"]
+    ar.send(d, 0, True)
+    k = hs.events[0]
+    while hs.week < k["week"]:
+        ar.week(d)
+    assert k["done"] and (hs.clear[k["ids"]] > 0).all() and jr.clear[i] > 0
+    assert ar.board_json(d, event=0, taken=True)["total"] == len(k["ids"])
+    with pytest.raises(ValueError):
+        ar.send(d, 0, True)                                           # it is over
+    ranks = np.array([np.corrcoef(hs.opin[:, k], hs.rank)[0, 1] for k in range(hs.opin.shape[1])])
+    assert (ranks > 0.5).all() and (ranks < 0.98).all()               # the services agree in part
+
+
+def test_commitments_can_waver_and_be_held(spring):
+    _, d = spring
+    b = d.recruit["hs"]
+    while b.week < b.weeks - 2:
+        b.step()
+        for t in range(0, 307, 40):                                    # needs and commitments add up through every change of mind
+            assert (b.start_need[t].sum() - (b.to == t).sum()) == b.need[t].sum()
+    assert 0.03 < (b.reopened > 0).sum() / (b.to >= 0).sum() < 0.20
+    _within(b)
+    i = int(np.nonzero((b.to >= 0) & (b.to != TID))[0][0])
+    ar.act(d, "hs", i, "work", ["call"])                              # a verbal commitment does not end the race
+    assert i in b.plan
+
+
+def test_draft_day_and_the_ones_who_come_back(spring):
+    from program import draft, lower
+    _, d = spring
+    ar.sign_class(d)
+    b = d.recruit["hs"]
+    d.stage = "done"
+    x = ar.draft_json(d)
+    assert x["open"] and len(x["picks"]) == c9.DRAFT_ROUNDS * c9.DRAFT_TEAMS and [p[0] for p in x["picks"]] == list(range(1, 601))
+    h = d.recruit["draft"]["hs"]
+    assert 60 < len(h) <= c9.HS_PICKS
+    i = next(iter(h))
+    assert draft.chance(b, i, 20, 1e5) < draft.chance(b, i, 20) < draft.chance(b, i, 1)      # NIL helps, and a late round helps more
+    with pytest.raises(ValueError):
+        ar.draft_nil(d, next(i for i in h if b.to[i] != d.tid), 1000.0)
+    d2 = dm.load_bytes(d.cfg, dm.save_bytes(d))
+    ar.open_portal(d); ar.open_portal(d2)
+    assert (b.pro == d2.recruit["hs"].pro).all() and b.pro.sum() > 20
+    ids = {id(p) for ps in b.signees().values() for p in ps}
+    assert all(id(b.players[i]) not in ids for i in np.nonzero(b.pro)[0])
+    d.begin_offseason(); d.finish_offseason(None)
+    assert len(lower.people(d.league)) > 200
+    names = {b.players[i].name + str(b.players[i].home) for i in np.nonzero(b.pro)[0]}
+    assert not names & {p.name + str(getattr(p, "home", "")) for p in d.league.players}
+    was = d.juniors
+    ar.ensure(d)
+    hs = d.recruit["hs"]
+    assert hs.players is was.players and (hs.top == was.top).all() and abs(np.corrcoef(hs.rank, was.rank)[0, 1]) > 0.7 and d.juniors is None

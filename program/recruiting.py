@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from config import phase8, phase9 as c9
+from program import scouting
 from config.phase2 import N_BENCH, N_MIDWEEK_SP, N_REGULARS, N_RELIEVERS, N_WEEKEND_SP
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +97,11 @@ def miles(a, b) -> np.ndarray:
 def _pct(x) -> np.ndarray:
     x = np.asarray(x, float)
     return (np.argsort(np.argsort(x, kind="stable"), kind="stable") + 0.5) / max(len(x), 1)
+
+
+def _z(x) -> np.ndarray:
+    x = np.asarray(x, float)
+    return (x - x.mean()) / (x.std() or 1.0)
 
 
 def reputation(league) -> np.ndarray:
@@ -270,15 +276,48 @@ def _split_need(rng, spots, pool_share) -> np.ndarray:
     return need
 
 
-def hs_board(cfg, league, seed: int, year: int, me: int, weeks: int = c9.HS_WEEKS) -> "Board":
+def _class(cfg, league, rng, spots) -> list:
+    n = int(round(spots.sum() * c9.HS_SURPLUS))
+    arms = int(round(n * N_ARMS / (N_BATS + N_ARMS)))
+    return _drawn(cfg, league, rng, lambda r: "Fr", {"bat": n - arms, "pit": arms})
+
+
+def hs_board(cfg, league, seed: int, year: int, me: int, weeks: int = c9.HS_WEEKS, juniors: "Board | None" = None) -> "Board":
+    """This year's high-school seniors: a new class, or last year's juniors a year older."""
     rng = stream(seed, year, 2)
     new_staffs(league, seed, year, me)
     spots = freshman_spots(league, seed, year)
-    n = int(round(spots.sum() * c9.HS_SURPLUS))
-    arms = int(round(n * N_ARMS / (N_BATS + N_ARMS)))
-    ps = _drawn(cfg, league, rng, lambda r: "Fr", {"bat": n - arms, "pit": arms})
+    ps = _class(cfg, league, rng, spots) if juniors is None else _grow_up(league, rng, juniors)
     share = np.bincount([bucket(p) for p in ps], minlength=len(BUCKETS)) / len(ps)
-    return Board(cfg, league, "hs", ps, _split_need(rng, spots, share), rng, me, weeks)
+    return Board(cfg, league, "hs", ps, _split_need(rng, spots, share), rng, me, weeks, prior=juniors)
+
+
+def jr_board(cfg, league, seed: int, year: int, me: int, weeks: int = c9.HS_WEEKS) -> "Board":
+    """Next year's class as high-school juniors: the user can watch and call them now; nobody can sign."""
+    rng = stream(seed, year, 9)
+    spots = freshman_spots(league, seed, year + 1)
+    ps = _class(cfg, league, rng, spots)
+    b = Board(cfg, league, "jr", ps, np.zeros((len(league.teams), len(BUCKETS)), int), rng, me, weeks)
+    b.shift = {side: np.array(pool_shift(league)[side], float) for side in ("bat", "pit")}
+    return b
+
+
+def _grow_up(league, rng, juniors: "Board") -> list:
+    """A year later: every junior's talent has moved (BLOOM) with the class's own level and spread unchanged: he keeps his place in part
+    and takes the rest from a classmate of his side drawn at random."""
+    from engine.ratings import RatingScale
+    from engine.roster import _set_z
+    scale, ps, sh = RatingScale(), juniors.players, pool_shift(league)
+    for side in ("bat", "pit"):
+        ids = [i for i, p in enumerate(ps) if p.side == side]
+        z = np.array([ps[i].z for i in ids], float)
+        mid = z.mean(axis=0)
+        new = mid + c9.BLOOM * (z - mid) + math.sqrt(1 - c9.BLOOM ** 2) * (z[rng.permutation(len(ids))] - mid) + (np.asarray(sh[side], float) - juniors.shift[side])
+        for i, x in zip(ids, new):
+            _set_z(scale, ps[i], x)
+            ps[i].z = np.asarray(ps[i].z, float)
+            ps[i].ratings = {k: round(float(v), 3) for k, v in ps[i].ratings.items()}
+    return ps
 
 
 def portal_board(cfg, league, seed: int, year: int, me: int, entrants: list, need: np.ndarray) -> "Board":
@@ -288,6 +327,7 @@ def portal_board(cfg, league, seed: int, year: int, me: int, entrants: list, nee
     es = []
     for p in entrants:
         q = copy.copy(p)
+        q.ratings, q.hidden = dict(p.ratings), dict(p.hidden)
         if getattr(q, "home", None) is None:
             t = league.teams[p.team]
             from program import money
@@ -298,6 +338,8 @@ def portal_board(cfg, league, seed: int, year: int, me: int, entrants: list, nee
             from engine.positions import move_to
             move_to(q, getattr(q, "fpos", "") or "1b")
         es.append(q)
+    from program import lower
+    es += lower.returning(league, rng)                                    # the junior college and D2 players who earned another look
     opens = np.maximum(need, 0).sum(axis=0)
     want = np.maximum(opens * c9.PORTAL_SURPLUS, np.bincount([bucket(p) for p in es], minlength=len(BUCKETS)) + c9.JUCO_POOL * opens / max(opens.sum(), 1))
     have = np.bincount([bucket(p) for p in es], minlength=len(BUCKETS)) if es else np.zeros(len(BUCKETS))
@@ -308,7 +350,7 @@ def portal_board(cfg, league, seed: int, year: int, me: int, entrants: list, nee
     for p in drawn:
         b = bucket(p)
         if got[b] < more[b]:
-            got[b] += 1; p.juco = True; es.append(p)
+            got[b] += 1; p.level = "juco"; es.append(p)
     return Board(cfg, league, "portal", es, np.maximum(need, 0).astype(int), rng, me, c9.PORTAL_ROUNDS)
 
 
@@ -316,7 +358,7 @@ def portal_board(cfg, league, seed: int, year: int, me: int, entrants: list, nee
 class Board:
     """One recruiting pool and everything that has happened in it."""
 
-    def __init__(self, cfg, league, kind: str, players: list, need: np.ndarray, rng, me: int, weeks: int):
+    def __init__(self, cfg, league, kind: str, players: list, need: np.ndarray, rng, me: int, weeks: int, prior: "Board | None" = None):
         self.kind, self.players, self.need, self.me, self.weeks, self.week = kind, players, need.copy(), int(me), int(weeks), 0
         self.start_need = need.copy()
         n, S = len(players), len(league.teams)
@@ -343,14 +385,29 @@ class Board:
             m = side == pit
             self.v[m] = (mix[m] - mix[m].mean()) / (mix[m].std() or 1.0)
         self.q = _pct(self.v).astype(np.float32)                        # his standing in the class
-        seen = _pct(self.v + c9.SERVICE_NOISE * rng.standard_normal(n))  # the recruiting service's opinion
+        self.shows = np.ones(n, bool)
+        self.opin = np.zeros((n, 0), np.float32)
+        if kind == "portal":                                              # his college record is there for everyone to read
+            view = self.v + c9.SERVICE_NOISE * rng.standard_normal(n)
+        else:
+            states = [p.home[0] for p in players]
+            self.shows = prior.shows if prior else rng.random(n) < np.array([c9.SHOWCASE_P[scouting.climate().get(x, "mid")] for x in states])
+            self.op_noise = prior.op_noise if prior else rng.standard_normal((n, len(c9.SERVICES) + 1)).astype(np.float32)
+            loud = np.zeros(n)
+            for pit, k in ((False, 2), (True, 0)):                        # home runs, strikeouts
+                x = z[side == pit, k]
+                loud[side == pit] = (x - x.mean()) / (x.std() or 1.0)
+            o = scouting.opinions(self.v, loud, states, self.shows, self.op_noise)
+            self.opin = np.stack([np.argsort(np.argsort(-o[:, k], kind="stable"), kind="stable") + 1 for k in range(o.shape[1])], axis=1).astype(np.int32)
+            view = o.mean(axis=1)
+        seen = _pct(view)                                                # the services' consensus
         self.rank = np.argsort(np.argsort(-seen, kind="stable"), kind="stable") + 1
         self.stars = np.array([next(s for s, share in c9.STARS if 1 - x < share + 1e-9) for x in seen], np.int8)
 
         # what he wants
         base = np.array([c9.WEIGHT[k] for k in CAT])
         w = np.tile(base, (n, 1))
-        top = np.argsort(-(rng.random((n, len(CAT))) ** (1 / base ** 1.5)), axis=1, kind="stable")[:, :3]
+        top = prior.top.astype(int) if prior else np.argsort(-(rng.random((n, len(CAT))) ** (1 / base ** 1.5)), axis=1, kind="stable")[:, :3]
         dl = self.q > c9.DRAFT_LEVEL
         for k in (MONEY, DRAFT):
             w[dl, k] *= c9.DRAFT_LEVEL_X
@@ -372,12 +429,14 @@ class Board:
         u = self.w @ (0.5 + c9.GRADE_RANGE * (self.g - 0.5)).T + self.w[:, [PROX]] * near + self.w[:, [PT]] * pt
         gap = self.q[:, None] - (0.5 + c9.LEVEL_RANGE * (self.level[None, :] - 0.5))
         pen = c9.LEVEL_UP * np.maximum(gap - c9.LEVEL_FREE, 0) ** 2 + c9.LEVEL_DOWN * np.maximum(-gap - c9.LEVEL_FREE, 0) ** 2
-        t0 = c9.APPEAL * u - pen + c9.LIST_NOISE * rng.standard_normal((n, S))
+        states_ = places()["states"]
+        self.home_i = np.array([states_.index(p.home[0]) if p.home[0] in states_ else 0 for p in players], np.int16)
+        pipe = c9.PIPE_POINTS * scouting.pipelines(league)[:, self.home_i.astype(int)].T
+        t0 = c9.APPEAL * u - pen + pipe + c9.LIST_NOISE * rng.standard_normal((n, S))
         if kind == "portal":                                           # nobody goes back where he left
             for i, p in enumerate(players):
                 if p.team >= 0:
                     t0[i, p.team] = -99.0
-        self.taste_me = (c9.APPEAL * u - c9.LEVEL_UP * np.maximum(gap - c9.LEVEL_FREE, 0) ** 2)[:, me]
         mine = t0[:, me].copy()
         t1 = t0.copy(); t1[:, me] = -np.inf
         K = c9.CANDIDATES
@@ -399,11 +458,17 @@ class Board:
         self.pitches = np.zeros((n, K + 1), np.int8)
         self.visited = np.zeros((n, K + 1), bool)
         self.offered = np.zeros((n, K + 1), bool)
-        self.eye = (c9.STAFF_EYE * rng.standard_normal((n, K + 1))).astype(np.float32)       # each staff's own error on his talent
+        # each staff's own error on his talent, part of it read in the services: the players everybody misses are the hidden gems
+        shared = c9.STAFFS_READ * (_z(view) - _z(self.v)) if kind != "portal" else np.zeros(n)
+        own = math.sqrt(max(c9.STAFF_EYE ** 2 - float(shared.std()) ** 2, 0.0))
+        self.eye = (own * rng.standard_normal((n, K + 1)) + shared[:, None]).astype(np.float32)
         self.ready = rng.uniform(*c9.READY, n).astype(np.float32)
         self.to = np.full(n, -1, np.int16)                               # committed to this program
         self.when = np.zeros(n, np.int8)
         self.closed = False
+        self.waver = np.zeros(n, np.int8)                                 # the week a committed recruit began to have second thoughts
+        self.reopened = np.zeros(n, np.int8)                              # commitments he has taken back
+        self.pro = np.zeros(n, bool)                                      # signed with a school, then with a major league team
 
         # money: what he asks of each school on his list, fixed for the class (config.phase9 ASK)
         tiers = ("p4", "mid", "low")
@@ -427,7 +492,22 @@ class Board:
         self.assist = True                                                # the staff works the user's unspent hours the way every AI staff works its own
         self.budget = None                                                # {"sch", "nil"} for his offers; None: no limit
         self.visit_week = 1 if kind == "portal" else min(c9.VISIT_WEEK, max(1, int(weeks) // 3))
+        self.src = np.zeros(n, np.int8)                                   # who filed the report on him: 0 nobody, 1 the coach of his side, 2 the assistant at a showcase
+        self.events = scouting.showcases(players, self.shows, rng) if kind == "hs" else []
+        self.sib = None                                                   # the user's other board: one staff, one week of hours
+        self.jump = np.zeros(n, np.int32)
+        if prior:
+            self.known, self.clear, self.src = prior.known.copy(), prior.clear.copy(), prior.src.copy()
+            self.err_now, self.err_pot, self.done_acts, self.passed = prior.err_now, prior.err_pot, dict(prior.done_acts), set(prior.passed)
+            self.points[:, MINE] = c9.EARLY_CARRY * prior.points[:, MINE]
+            self.jump = (prior.rank - self.rank).astype(np.int32)
         self.seed = int(rng.integers(2 ** 62))
+        self._fresh()
+
+    def _fresh(self) -> None:
+        self.vx = np.ones(len(self.level), np.float32)                    # what this weekend is worth to an official visit, by program
+        self._running = False                                             # inside step()
+        self.regions = {}                                                 # rating side -> the census region its coach knows
 
     # ---- money --------------------------------------------------------------------------------------------------------------
     def _no_funds(self) -> None:
@@ -440,6 +520,11 @@ class Board:
 
     def __setstate__(self, d: dict) -> None:
         self.__dict__.update(d)
+        if "waver" not in d:                                             # a board from before Install 9B
+            n = len(self.players)
+            self.shows, self.opin, self.waver, self.reopened = np.ones(n, bool), np.zeros((n, 0), np.int32), np.zeros(n, np.int8), np.zeros(n, np.int8)
+            self.pro, self.src, self.events, self.sib, self.jump, self.home_i = np.zeros(n, bool), np.zeros(n, np.int8), [], None, np.zeros(n, np.int32), np.zeros(n, np.int16)
+            self._fresh()
         if "deal" not in d:                                              # a board saved before the staffs had budgets plays on without them
             self._no_funds()
             self.asks = np.stack([np.repeat(self.ask[:, None], self.base.shape[1], 1), np.repeat(self.nil_ask[:, None], self.base.shape[1], 1)], axis=2)
@@ -525,19 +610,28 @@ class Board:
         return self.offered[:, MINE] | (self.points[:, MINE] > 0)
 
     # ---- one week ------------------------------------------------------------------------------------------------------------
-    def step(self) -> list:
-        """One week: every staff works its board, then recruits decide. Returns the week's events for the user."""
+    def step(self, visit_x=None) -> list:
+        """One week: every staff works its board, then recruits decide. Returns the week's events for the user. `visit_x`: by program,
+        what the weekend just played is worth to an official visit (config.phase9 VISIT_*)."""
         if self.closed:
             return []
-        self.week += 1
+        self.week, self._running = self.week + 1, True
+        self.vx = np.ones(len(self.level), np.float32) if visit_x is None else np.asarray(visit_x, np.float32)
         rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(entropy=self.seed, spawn_key=(self.week,))))
+        if self.kind == "jr":                                             # juniors: only the user's early work, no decisions
+            events = self._my_week(rng)
+            self.closed, self._running = self.week >= self.weeks, False
+            self.log += events
+            return events
         free = self.to < 0
         t, open_ = self.total(), self._open()
         events = []
         self._ai_week(rng, free, t, open_)                                 # before the user's own week: his leftover hours are his staff's
         events += self._my_week(rng)
+        events += self._second_thoughts(rng)
         events += self._decide(rng)
         self.log += events
+        self._running = False
         if self.week >= self.weeks:
             self.close(rng)
         return events
@@ -562,7 +656,10 @@ class Board:
         other = np.where(rest >= best, second, best)
         lead = np.clip(t - np.where(np.isfinite(other), other, t), -4, 2)
         score = self.v[:, None] + self.eye + c9.AI_CHANCE * lead
-        r, j = np.nonzero(ok)
+        doubt = (self.cand == self.to[:, None]) & (self.waver > 0)[:, None]      # his own school works to hold a wavering commitment
+        doubt[:, MINE] &= self.assist & ~np.isin(np.arange(n), list(self.plan))
+        score = np.where(doubt, 9.0, score)
+        r, j = np.nonzero(ok | doubt)
         if not len(r):
             return
         sch, b = self.cand[r, j].astype(int), self.bucket[r].astype(int)
@@ -571,7 +668,7 @@ class Board:
         k = key[o]
         first = np.r_[True, k[1:] != k[:-1]]
         pos = np.arange(len(o)) - np.maximum.accumulate(np.where(first, np.arange(len(o)), 0))
-        m = np.ceil(c9.AI_TARGETS[0] * self.need[sch[o], b[o]]) + c9.AI_TARGETS[1] / 2
+        m = np.ceil(c9.AI_TARGETS[0] * np.maximum(self.need[sch[o], b[o]], 0)) + c9.AI_TARGETS[1] / 2
         take = o[pos < m]
         r, j, sch = r[take], j[take], sch[take]
         cols = slice(MINE if self.assist else MINE + 1, None)             # a staff that moves on takes its offer back
@@ -580,8 +677,9 @@ class Board:
         drop[own, MINE] = False
         for a in (self.offered, self.staff_pts, self.staff_offer):
             a[:, cols][drop[:, cols]] = 0
-        self.offered[r, j] = True
-        self._make_offers(r, j, sch, -score[r, j])
+        new = free[r]
+        self.offered[r[new], j[new]] = True
+        self._make_offers(r[new], j[new], sch[new], -score[r[new], j[new]])
         count = np.bincount(sch, minlength=len(self.level))
         hrs = self._hours()
         hrs[self.me] = max(hrs[self.me] - self.used_hours(), 0)
@@ -595,7 +693,7 @@ class Board:
         if self.week >= self.visit_week:
             v = ~self.visited[r, j] & (self.bank[r, j] >= A["visit"]["hours"])
             rr, jj = r[v], j[v]
-            self.points[rr, jj] += A["visit"]["points"] * self.u[rr, jj]
+            self.points[rr, jj] += A["visit"]["points"] * self.u[rr, jj] * self.vx[self.cand[rr, jj].astype(int)]
             self.visited[rr, jj] = True
             self.bank[rr, jj] -= A["visit"]["hours"]
             wait = ~self.visited[r, j]                                    # saving for the visit
@@ -627,7 +725,7 @@ class Board:
         a = c9.ACTIONS[act]
         done = self.done_acts.get((i, act), 0)
         if act == "visit":
-            return a["points"] * float(self.u[i, MINE])
+            return a["points"] * float(self.u[i, MINE]) * float(self.vx[self.me])
         if act == "pitch":
             return a["points"] * max(self.fit(i, pitch or CAT[0]), c9.PITCH_FLOOR) * c9.STALE ** done
         return a["points"] * c9.STALE ** done
@@ -636,12 +734,15 @@ class Board:
         ev = []
         for i in sorted(self.plan):
             pl = self.plan[i]
-            if self.to[i] >= 0:
-                continue
             for act in list(pl["acts"]):
                 got = self.act_points(i, act, pl.get("pitch"))
                 self.points[i, MINE] += got
-                self.clear[i] = 1 - (1 - self.clear[i]) * (1 - c9.ACTIONS[act]["fog"])
+                fog = c9.ACTIONS[act]["fog"]
+                if act == "scout":
+                    self.src[i] = 1
+                    if self.regions.get(self.players[i].side) == scouting.REGION.get(self.players[i].home[0], ""):
+                        fog = min(fog * c9.COACH_REGION_FOG, 0.95)
+                self.clear[i] = 1 - (1 - self.clear[i]) * (1 - fog)
                 self.done_acts[(i, act)] = self.done_acts.get((i, act), 0) + 1
                 hid = [k for k in range(3) if not self.known[i, k]]
                 if hid and rng.random() < c9.ACTIONS[act]["reveal"]:
@@ -653,10 +754,32 @@ class Board:
                     pl["acts"].remove("visit")
                     ev.append({"type": "visit", "i": i, "points": round(got, 2)})
         self.plan = {i: p for i, p in self.plan.items() if p["acts"]}
+        for k, e in enumerate(self.events):
+            if e["sent"] and not e["done"] and e["week"] <= self.week:
+                e["done"], ids = True, e["ids"]
+                self.src[ids[self.src[ids] == 0]] = 2
+                self.clear[ids] = 1 - (1 - self.clear[ids]) * (1 - c9.SHOWCASE_FOG)
+                ev.append({"type": "showcase", "k": k})
         return ev
 
+    def send(self, k: int, on: bool) -> None:
+        """Send the graduate assistant to a showcase, or keep him home."""
+        if not 0 <= k < len(self.events) or self.closed:
+            raise ValueError("no such showcase")
+        e = self.events[k]
+        if e["done"] or e["week"] <= self.week:
+            raise ValueError("that showcase is over")
+        e["sent"] = bool(on)
+        if self.used_hours() > self.my_hours():
+            e["sent"] = False
+            raise ValueError(f"over your {self.my_hours()} hours for that week")
+
     def used_hours(self) -> int:
-        return sum(c9.ACTIONS[a]["hours"] for i, p in self.plan.items() if self.to[i] < 0 for a in p["acts"])
+        """The coming week's planned hours, on both of the user's boards (after step() has begun: this week's)."""
+        return self._planned(self.week + (not self._running)) + (self.sib._planned(self.sib.week + (not self.sib._running)) if self.sib is not None else 0)
+
+    def _planned(self, week: int) -> int:
+        return sum(c9.ACTIONS[a]["hours"] for p in self.plan.values() for a in p["acts"]) + sum(c9.SHOWCASE_HOURS for e in self.events if e["sent"] and not e["done"] and e["week"] == week)
 
     def order(self, i: int, acts, pitch: str | None = None) -> None:
         """Set the user's weekly work on a recruit. Raises ValueError when it is not allowed or over the hours."""
@@ -664,9 +787,11 @@ class Board:
         acts = list(dict.fromkeys(acts))
         if any(a not in c9.ACTIONS for a in acts):
             raise ValueError("no such action")
-        if self.to[i] >= 0:
-            raise ValueError("he has committed")
+        if self.kind == "jr" and any(a not in c9.EARLY_ACTIONS for a in acts):
+            raise ValueError("juniors can only be watched, messaged and called")
         if "visit" in acts:
+            if sum("visit" in p["acts"] for k, p in self.plan.items() if k != i) >= c9.VISITORS_MAX:
+                raise ValueError(f"at most {c9.VISITORS_MAX} official visitors a weekend")
             if self.visited[i, MINE]:
                 raise ValueError("he has already visited")
             if self.week + 1 < self.visit_week:
@@ -701,8 +826,10 @@ class Board:
 
     def offer(self, i: int, sch: float, nil: float = 0.0) -> None:
         self._check(i)
-        if self.to[i] >= 0:
-            raise ValueError("he has committed")
+        if self.kind == "jr":
+            raise ValueError("juniors cannot be offered yet")
+        if self.to[i] == self.me:
+            raise ValueError("he has committed to you")
         if sch not in c9.OFFER_STEPS or nil < 0:
             raise ValueError("offer 0, 25, 50, 75 or 100% of a scholarship")
         old = self.offers.get(i, {"sch": 0.0, "nil": 0.0})
@@ -730,6 +857,9 @@ class Board:
         if self.to[i] >= 0:
             raise ValueError("he has committed")
         self.plan.pop(i, None)
+        if self.kind == "jr":
+            self.passed.add(int(i))
+            return
         self.withdraw(i)
         self.offered[i, MINE], self.staff_pts[i, MINE], self.staff_offer[i, MINE] = False, 0, 0
         self.passed.add(int(i))
@@ -739,6 +869,50 @@ class Board:
         if old:
             self.points[i, MINE] -= old["pts"]
             self.offered[i, MINE] = False
+
+    # ---- second thoughts ----------------------------------------------------------------------------------------------------------
+    def _second_thoughts(self, rng) -> list:
+        """A verbal commitment binds nobody. A committed recruit can start to waver, for no reason or because another school has passed
+        his own; his school has a week to win him back, and if a rival still leads he reopens his recruitment."""
+        n, K = self.base.shape
+        u, d = rng.random(n), rng.uniform(*c9.DOUBT, n)
+        if self.kind != "hs" or self.week >= self.weeks:
+            return []
+        t = self.total()
+        own = self.cand == self.to[:, None]
+        mine = np.where(own.any(axis=1), np.where(own, t, 0.0).sum(axis=1), np.inf)
+        counts = self._counts() & ~own & ((self._open() & (self.points + self.offered > 0)) | self.offered)
+        t = t + c9.OFFER_POINTS * (counts & ~self.offered)                 # a school that lost him would offer again
+        rest = np.where(counts, t, -np.inf).max(axis=1)
+        in_ = self.to >= 0
+        ev = []
+        for i in np.nonzero(in_ & (self.waver > 0))[0]:
+            s_ = int(self.to[i])
+            j = int(np.argmax(np.where(counts[i], t[i], -np.inf)))
+            if rest[i] > mine[i] + c9.FLIP_MARGIN:
+                self.to[i], self.when[i], self.deal[i], self.by_staff[i] = -1, 0, 0, False
+                self.need[s_, self.bucket[i]] += 1
+                self.reopened[i] += 1
+                back = self.cand[i] == s_
+                if not (s_ == self.me and i in self.offers):               # his old school has to offer again
+                    self.offered[i, back], self.staff_pts[i, back], self.staff_offer[i, back] = False, 0, 0
+                ev += [{"type": "reopen", "i": int(i), "from": s_, "to": int(self.cand[i, j])}] if s_ == self.me or i in self.plan or i in self.offers else []
+            elif s_ == self.me:
+                ev.append({"type": "firm", "i": int(i)})
+            self.waver[i] = 0
+        go = in_ & (self.to >= 0) & (self.when < self.week) & (self.week < self.weeks - 1) & (u < c9.WAVER + c9.WAVER_BEHIND * (rest > mine)) & (self.waver == 0)
+        for i in np.nonzero(go)[0]:
+            j = np.nonzero(own[i])[0]
+            if not len(j):
+                continue
+            self.waver[i] = self.week
+            self.points[i, j[0]] -= d[i]
+            if self.to[i] == self.me:
+                k = int(np.argmax(np.where(counts[i], t[i], -np.inf)))
+                ev.append({"type": "waver", "i": int(i), "to": int(self.cand[i, k]) if np.isfinite(rest[i]) else -1})
+            elif i in self.plan or i in self.offers:
+                ev.append({"type": "opening", "i": int(i), "to": int(self.to[i])})
+        return ev
 
     # ---- decisions --------------------------------------------------------------------------------------------------------------
     def _decide(self, rng) -> list:
@@ -753,6 +927,8 @@ class Board:
         ev = []
         for i in sorted(np.nonzero(go)[0], key=lambda i: (-self.v[i], i)):       # the best first, while there is room
             s_ = int(self.cand[i, j[i]])
+            if self.reopened[i] and self.week < self.weeks and rng.random() < 0.5:
+                continue                                                   # he takes his time the second time
             if s_ == self.me and i in self.offers:
                 if self.signed_mine() >= c9.CLASS_MAX:
                     continue
@@ -783,6 +959,9 @@ class Board:
             self.withdraw(i)
             self.passed.discard(i)
         self.plan.pop(i, None)
+        self.waver[i] = 0
+        other = self.cand[i] != tid                                        # everybody else's money is free again
+        self.offered[i, other], self.staff_pts[i, other], self.staff_offer[i, other] = False, 0, 0
 
     def close(self, rng=None) -> None:
         """Signing day: the programs with room left take the best players still available who would come."""
@@ -818,7 +997,7 @@ class Board:
                     self._commit(left.pop(0), int(s_))
         self.closed = True
         self.plan = {}
-        spare = [int(i) for i in np.nonzero(self.to < 0)[0] if self.players[i].uid < 0]
+        spare = sorted((int(i) for i in np.nonzero(self.to < 0)[0] if self.players[i].uid < 0), key=lambda i: -self.v[i])
         for i in spare[c9.KEEP_UNSIGNED:]:                                # the unsigned players nobody will need again (saves stay small)
             self.players[i] = None
 
@@ -826,7 +1005,7 @@ class Board:
         """tid -> the players who signed (copies kept by the board), in uid-free pool order."""
         out = {}
         for i, s_ in enumerate(self.to):
-            if s_ >= 0:
+            if s_ >= 0 and not self.pro[i]:
                 out.setdefault(int(s_), []).append(self.players[i])
         return out
 
@@ -867,7 +1046,7 @@ def write_deals(boards, league) -> None:
     for b in boards:
         for i, p in enumerate(b.players):
             if p is not None:
-                to = int(b.to[i])
+                to = -1 if b.pro[i] else int(b.to[i])
                 p.money = None if to < 0 or b.funds is None else {"sch": float(b.deal[i, 0]), "rev": None, "nil": float(b.deal[i, 1]), "in_state": p.home[0] == st[to]}
 
 
@@ -908,5 +1087,5 @@ def run_offseason(cfg, league, plan: dict, hs: Board, portal: Board, rng, kept=(
     for b in (hs, portal):
         for tid, ps in b.signees().items():
             came.setdefault(tid, []).extend(ps)
-    walk = sorted((p for b in (hs, portal) for i, p in enumerate(b.players) if p is not None and b.to[i] < 0 and p.uid < 0), key=lambda p: -float(raw_value(p.side, p.z)))
+    walk = sorted((p for b in (hs, portal) for i, p in enumerate(b.players) if p is not None and b.to[i] < 0 and p.uid < 0 and not b.pro[i]), key=lambda p: -float(raw_value(p.side, p.z)))
     return roster.apply_recruited(cfg, league, plan, came, walk, rng, kept=kept, hold=hold, c9=c9)
