@@ -166,6 +166,7 @@ DRAFT_GRADE = 0.20               # a program with an A+ for Draft Development cu
 # ---- junior college and D2: the players Division I left behind ------------------------------------------------------------------
 LOWER_JUCO, LOWER_D2 = 260, 160      # unsigned recruits who go to junior college, and players the portal left who go to D2, a year.  GUESS
 LOWER_BACK = {"juco": 130, "d2": 70}     # most of them who come back into the portal a year, the best first.  GUESS
+LOWER_EARNED = 0.87              # earned share of the runs in a stat line there: Division I's
 LOWER_OPP = {"K": 0.12, "BB": 0.15, "HR": 0.12, "BABIP": 0.03}      # how much weaker the opposition is there, logit per rate (shown in stat lines only).  GUESS
 
 # ---- arrivals and the roster --------------------------------------------------------------------------------------------------

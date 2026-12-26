@@ -26,7 +26,7 @@ import numpy as np
 
 from config import phase8, phase9 as c9
 from program import scouting
-from config.phase2 import N_BENCH, N_MIDWEEK_SP, N_REGULARS, N_RELIEVERS, N_WEEKEND_SP
+from config.phase2 import N_BENCH, N_MIDWEEK_SP, N_REGULARS, N_RELIEVERS, N_WEEKEND_SP, RATES
 
 ROOT = Path(__file__).resolve().parents[1]
 STREAM = 11                       # spawn-key tag of the recruiting streams, apart from every other stream
@@ -394,7 +394,7 @@ class Board:
             self.shows = prior.shows if prior else rng.random(n) < np.array([c9.SHOWCASE_P[scouting.climate().get(x, "mid")] for x in states])
             self.op_noise = prior.op_noise if prior else rng.standard_normal((n, len(c9.SERVICES) + 1)).astype(np.float32)
             loud = np.zeros(n)
-            for pit, k in ((False, 2), (True, 0)):                        # home runs, strikeouts
+            for pit, k in ((False, RATES.index("HR")), (True, RATES.index("K"))):        # power and velocity
                 x = z[side == pit, k]
                 loud[side == pit] = (x - x.mean()) / (x.std() or 1.0)
             o = scouting.opinions(self.v, loud, states, self.shows, self.op_noise)

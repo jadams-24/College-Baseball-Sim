@@ -64,3 +64,5 @@ class during the season and one transfer portal after Omaha. The user has the sa
 **Checks** (`scripts/check_recruiting.py`, 12 years, 2 seeds): SD of team strength .49 (fresh leagues .492), P4 mean .56 (.566), spread of talent .13 and .80 (.132 and .793). In-state shares .42 / .51 / .40 by tier against real .43 / .45 / .39; within 300 miles .60 / .70 / .65 against .59 / .64 / .65.
 
 **Left for later**: NCAA contact, quiet and dead periods, home visits, hiring and firing coaches (Phase 11), dealbreakers, NIL that falls through, full D2 and junior college seasons (career mode).
+
+**Long run** (`reports/programs.md`): see the report. Runs per game sit a little high in years 3 and 4 (about 6.95 against 6.75 to 6.85 later). The lead: year 1's drawn players have no class gradient (freshmen as good as seniors), so the first returners gain on top of it, mostly in home runs. It washes out by year 6.

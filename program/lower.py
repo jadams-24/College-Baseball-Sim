@@ -84,13 +84,9 @@ def after(league, hs, portal, rng, year: int, me: int) -> None:
 def season_line(cfg, league, p, rng) -> dict:
     """Last season's numbers there, from his own rates against that level's opposition."""
     from engine.matchup import matchup_probs
-    opp = np.array([c9.LOWER_OPP.get(k, 0.0) for k in RATES])
-    zero = np.zeros(len(RATES))
+    better = np.array([c9.LOWER_OPP.get(k, 0.0) * (1.0 if k == "K" else -1.0) for k in RATES])      # an average pitcher here against that level's hitters
     z = np.asarray(p.z, float)
-    if p.side == "bat":
-        q = matchup_probs(cfg, z, np.array([-c9.LOWER_OPP["K"], opp[1], opp[2], opp[3], 0, 0])[:len(RATES)] if RATES[0] == "K" else zero, league.location)
-    else:
-        q = matchup_probs(cfg, np.array([c9.LOWER_OPP["K"], -opp[1], -opp[2], -opp[3], 0, 0])[:len(RATES)] if RATES[0] == "K" else zero, z, league.location)
+    q = matchup_probs(cfg, z, -better, league.location) if p.side == "bat" else matchup_probs(cfg, better, z, league.location)
     ks = sorted(q)
     pa = int(rng.integers(150, 231)) if p.side == "bat" else int(rng.integers(210, 331) if p.starter else rng.integers(90, 151))
     x = dict(zip(ks, rng.multinomial(pa, np.array([q[k] for k in ks]) / sum(q.values()))))
@@ -101,6 +97,8 @@ def season_line(cfg, league, p, rng) -> dict:
         obp = (h + bb + int(x["HBP"])) / pa
         return {"pa": pa, "avg": round(h / ab, 3), "hr": int(x["HR"]), "ops": round(obp + tb / ab, 3), "k": int(x["K"]), "bb": bb}
     outs = int(x["K"] + x["OUT"])
-    runs = 0.47 * int(x["1B"]) + 0.77 * int(x["2B"]) + 1.05 * int(x["3B"]) + 1.4 * int(x["HR"]) + 0.33 * (bb + int(x["HBP"])) - 0.10 * outs      # linear weights around the average (MLB values, GUESS here)
-    era = max(9 * (runs + 0.19 * pa * 0.72) / (outs / 3), 0.4)
+    tb = int(x["1B"]) + 2 * int(x["2B"]) + 3 * int(x["3B"]) + 4 * int(x["HR"])
+    on, move = h + bb + int(x["HBP"]) - int(x["HR"]), 1.4 * tb - 0.6 * h - 3 * int(x["HR"]) + 0.1 * bb      # BaseRuns (Smyth): runners on, moved along, times the homers
+    runs = on * move / max(move + outs, 1) + int(x["HR"])
+    era = 9 * c9.LOWER_EARNED * runs / (max(outs, 1) / 3)
     return {"era": round(float(era), 2), "ip": f"{outs // 3}.{outs % 3}", "k": int(x["K"]), "bb": bb, "h": h, "bf": pa}

@@ -122,7 +122,7 @@ a rate read from `benchmarks.json` or from `data/ncaa_2025/derived/engine_tables
 | `config/phase9.py` | juniors: `EARLY_CARRY`, `BLOOM` | 60% of early interest carries over; talent as a junior and as a senior correlate at .92 | No data | Rankings of the same players a year apart |
 | `config/phase9.py` | the draft: `HS_PICKS`, `HS_DRAFT_NOISE`, `HS_SIGN`, `SLOT`, `DRAFT_NIL`, `DRAFT_GRADE` | see the file | Signing shares from a fan-compiled 2021-24 summary (C); the rest a choice | High-school picks, bonuses and signings by round |
 | `config/phase9.py` | `LOWER_JUCO`, `LOWER_D2`, `LOWER_BACK`, `LOWER_OPP` | see the file | Transfers from junior college and D2 are counted only as roster stocks | Yearly flows from D2 and junior college |
-| `program/lower.py` | `season_line` ERA weights | MLB linear weights, display only | No D2 run values | Not needed |
+| `program/lower.py` | `season_line` ERA | BaseRuns from the line's events, `LOWER_EARNED` .87 earned, display only | No D2 earned share by pitcher | Not needed |
 | `program/recruiting.py` | `REACH` | a regional, super regional and Omaha add .25, .45 and .70 to a season's standing | What moves a program's name is Phase 11 | Phase 11 |
 | `config/phase10.py` | `GLOVE` | who would field each position best, in SDs: shortstop +.70, center +.50, second +.35, third and catcher +.15, right -.15, left -.35, first -.60, DH -.75 | Errors are counted at each position only | Players who changed positions, before and after |
 | `config/phase10.py` | `DH_BLEND` | a DH is halfway between the 27 pure DHs of the sample and the first basemen | Few players are only a DH | A full season of lineups |
