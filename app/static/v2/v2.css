@@ -755,4 +755,5 @@ details.body > summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
 .svc { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; } .svc > div { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--line); padding: 3px 0; cursor: help; } .svc b { color: var(--stat); }
 .rec-strip .wknd { grid-column: 1 / -1; border-top: 1px solid var(--line); border-right: none; flex-direction: row; align-items: baseline; gap: 12px; flex-wrap: wrap; } .rec-strip .wknd b.mono { font-size: 14px; }
 .nilask { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); } .nilask input { width: 100px; }
-@media (max-width: 1100px) { .rec-two { grid-template-columns: 1fr; } }
+.rec-two.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .rec-two.even .tbl td { padding-left: 7px; padding-right: 7px; }
+@media (max-width: 1100px) { .rec-two, .rec-two.even { grid-template-columns: 1fr; } }

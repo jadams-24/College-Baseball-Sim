@@ -65,4 +65,4 @@ class during the season and one transfer portal after Omaha. The user has the sa
 
 **Left for later**: NCAA contact, quiet and dead periods, home visits, hiring and firing coaches (Phase 11), dealbreakers, NIL that falls through, full D2 and junior college seasons (career mode).
 
-**Long run** (`reports/programs.md`): see the report. Runs per game sit a little high in years 3 and 4 (about 6.95 against 6.75 to 6.85 later). The lead: year 1's drawn players have no class gradient (freshmen as good as seniors), so the first returners gain on top of it, mostly in home runs. It washes out by year 6.
+**Long run** (`reports/programs.md`, 2 dynasties of 12 years): win pct correlation .62 one year apart and .36 eight years apart (real .59 and .37); 10 and 9 different champions in 12 years. Runs per game sit a little high in years 3 and 4 (6.90 against 6.69 to 6.83 later). The lead: year 1's drawn players have no class gradient (freshmen as good as seniors), so the first returners gain on top of it, mostly in home runs. It washes out by year 6.
