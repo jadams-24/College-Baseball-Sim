@@ -126,11 +126,16 @@ def one(seed: int, years: int, verbose=True, me=120, hands_on=False) -> list:
     from engine import positions
     positions.shape(cfg, L, rc.stream(seed, 0, 6))
     value = roster.recruited_fit()["value"]
+    from program import money
+    money.setup(cfg, L, seed, 1)
     rows = [dict(stats(L, value), strength=[t.o + t.d for t in L.teams])]
     for y in range(1, years + 1):
         t0 = time.time()
         rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence((seed, y))))
         hs = rc.hs_board(cfg, L, seed, y, me)
+        odds = roster.buckets(L)
+        rc.fund_class(hs, L, lambda p: roster.stay_rate(p, odds[p.pid]))
+        hs.budget = {"sch": float(hs.funds[me, 0]), "nil": float(hs.funds[me, 1])}        # the scripted coach has what his staff would have
         t1 = time.time()
         weeks = []
         while not hs.closed:
@@ -144,6 +149,8 @@ def one(seed: int, years: int, verbose=True, me=120, hands_on=False) -> list:
         ent = rc.entrants(L, plan)
         need = rc.openings(L, plan, hs.signees())
         po = rc.portal_board(cfg, L, seed, y, me, ent, need)
+        rc.fund_portal(po, L, lambda p: float(plan[p.pid]["stays"] and p.year != "5th"), hs)
+        po.budget = {"sch": float(po.funds[me, 0]), "nil": float(po.funds[me, 1])}
         while not po.closed:
             if hands_on:
                 coach(po)
@@ -151,7 +158,15 @@ def one(seed: int, years: int, verbose=True, me=120, hands_on=False) -> list:
         t3 = time.time()
         wp = np.array([rec[t.tid]["w"] / (rec[t.tid]["w"] + rec[t.tid]["l"]) for t in L.teams])
         geo = geography(L, hs, po)
+        aid = {t: [round(float(np.mean([b.deal[i, 0] for b in (hs, po) for i in np.nonzero(b.to >= 0)[0] if L.teams[int(b.to[i])].tier == t])), 2),
+                   round(float(np.mean([(hs.deal[hs.to == x.tid, 0].sum() + po.deal[po.to == x.tid, 0].sum()) / max(hs.funds[x.tid, 0] + po.funds[x.tid, 0], 0.01) for x in L.teams if x.tier == t])), 2)] for t in ("p4", "mid", "low")}
+        over = sum(1 for b in (hs, po) for x in L.teams if (b.deal[b.to == x.tid].sum(axis=0) > b.funds[x.tid] + 1e-3).any())
+        rc.write_deals((hs, po), L)
         info = rc.run_offseason(cfg, L, plan, hs, po, np.random.Generator(np.random.PCG64(np.random.SeedSequence((seed, y, 2)))))
+        money.offseason(cfg, L, y + 1, rec)
+        use = {t: tuple(round(float(np.mean([sum(p.money[k] for p in money.roster(x)) / max(L.money["teams"][x.tid][q], 1) for x in L.teams if x.tier == t])), 2) for k, q in (("sch", "eq"), ("nil", "nil"))) for t in aid}
+        if verbose:
+            print("   aid per signee, share of the money:", aid, "over budget:", over, "| pools in use (scholarships, NIL):", use, flush=True)
         rows.append(dict(stats(L, value), strength=[t.o + t.d for t in L.teams], wp=wp.tolist(), miss=info["miss"], **geo))
         if verbose:
             r = rows[-1]

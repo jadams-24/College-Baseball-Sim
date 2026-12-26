@@ -22,7 +22,6 @@ class during the season and one transfer portal after Omaha. The user has the sa
 **Simplifications of this version.**
 - The class is recruited beside the games and signs when the regular season ends. Real seniors sign in November.
 - One class at a time; no decommitments, services, showcases, pipelines, JUCO or D2 seasons (9B).
-- AI offers are always at the recruit's ask, and AI programs are not held to their money pools.
 - Revenue share is still paid by the staff.
 
 **A dynasty saved before this version** opens a board in the week it is in, with the weeks that are left.
@@ -42,3 +41,10 @@ class during the season and one transfer portal after Omaha. The user has the sa
 - Glove, arm and stamina keep about the size of change they had (no data).
 
 **Long run (2 dynasties x 12 years, `reports/programs.md`).** Win pct correlation .61 one year apart and .35 eight years apart (real .59 and .37); 11 different champions in 12 years in each; runs per game 6.65 to 6.92, settled from year 5. `POOL_CORRECTION` is .15: at .7 the pools overshot and homers and runs cycled.
+
+## Every program keeps to its budget (2026-12-25)
+- An AI program's staff, and the user's own staff, can promise only what its pools have free: scholarships and NIL less the deals of the players it expects back (`funds`). The high-school class gets the share its spots are of all spots expected to open; the portal gets the rest once the returners are known.
+- Staffs price their targets in the order they want them: the ask while the money lasts, then what is left, then a roster spot with no aid. With money to spare they go one step (25%) over. Open offers count against the money, as the user's always have, and a staff that moves on takes its offer back.
+- An offer under or over the ask moves interest by the formula the user's offers use. The race shows what each rival has offered.
+- What a recruit signs for is his deal on the roster (`write_deals`); his revenue share still comes from the staff.
+- `scripts/check_recruiting.py`: no program over budget in any year, scholarships 84 to 91% used in every tier, talent spread and tier gaps where they were. Mid and low collectives keep most of their NIL: only the top fifth of a class asks for any.

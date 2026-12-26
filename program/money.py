@@ -8,11 +8,11 @@ Three pools per program and year (config.phase8, money section):
                 money and outside the cap
 Each player on a roster carries a deal, `p.money` = {"sch": share of a scholarship, "rev": revenue share $, "nil": NIL
 commitment $, "in_state": bool}. A returning player keeps his deal; leavers free theirs; newcomers are paid from what
-is free, by value. Winning moves the revenue share and the collective from year to year.
+is free, by value (a recruit gets the scholarship and NIL he signed for: program/recruiting.py). Winning moves the revenue share and the collective from year to year.
 
 Bookkeeping only: nothing here is read by the game engine, the schedule, the offseason or any gated row, and it draws
 from its own keyed streams (seed, uid), so games and rosters are identical with it on or off (tests/test_money.py).
-Offers, asking prices, raises and NIL that falls through are Phase 9.
+Raises and NIL that falls through are later work.
 """
 from __future__ import annotations
 
@@ -115,6 +115,11 @@ def _targets(info: dict, rec: dict | None) -> dict:
     return {"eq": round(eq, 1), "rev": rev, "nil": nil}
 
 
+def paid(p) -> bool:
+    """He has a full deal: a recruit who just signed still waits for his share of the revenue (rev None)."""
+    return getattr(p, "money", None) is not None and p.money["rev"] is not None
+
+
 def roster(t) -> list:
     return list(t.batters) + list(t.weekend_sp) + list(t.midweek_sp) + list(t.relievers)
 
@@ -175,7 +180,11 @@ def _allocate(cfg, league, tid: int, z: dict, new: list) -> None:
     new_ids = {id(p) for p in new}
     old = [p for p in ros if getattr(p, "money", None) is not None and id(p) not in new_ids]
     seed, info = league.money["seed"], schools()[tid]
-    for p in new:
+    signed = [p for p in new if getattr(p, "money", None) is not None]    # recruits: they signed for a scholarship and NIL (program/recruiting.py)
+    open_ = [p for p in new if getattr(p, "money", None) is None]
+    for p in signed:
+        p.money["rev"] = 0.0
+    for p in open_:
         p.money = {"sch": 0.0, "rev": 0.0, "nil": 0.0, "in_state": p.home[0] == info["state"] if getattr(p, "home", None) else _in_state(seed, p.uid, info["in_state_p"])}
     if not new:
         return
@@ -183,14 +192,14 @@ def _allocate(cfg, league, tid: int, z: dict, new: list) -> None:
     rank = sorted(ros, key=lambda p: (-z.get(p.uid, 0.0), p.uid))
     nd = NormalDist()
     tz = {id(p): nd.inv_cdf(1 - (k + phase8.ONE_HALF) / len(rank)) for k, p in enumerate(rank)}
-    free_eq = max(b["eq"] - sum(p.money["sch"] for p in old), 0.0)
-    shares = _scholarships([np.exp(phase8.SCH_WEIGHT * tz[id(p)]) for p in new], free_eq)
-    for p, s in zip(new, shares):
+    free_eq = max(b["eq"] - sum(p.money["sch"] for p in old + signed), 0.0)
+    shares = _scholarships([np.exp(phase8.SCH_WEIGHT * tz[id(p)]) for p in open_], free_eq)
+    for p, s in zip(open_, shares):
         p.money["sch"] = s
     for key, top, wt, pool in (("rev", phase8.REV_TOP, phase8.REV_WEIGHT, b["rev"]),
                                ("nil", phase8.NIL_TOP, phase8.NIL_WEIGHT, b["nil"] * phase8.NIL_COMMIT)):
-        free = max(pool - sum(p.money[key] for p in old), 0.0)
-        cand = [p for p in rank[:top] if id(p) in new_ids]
+        free = max(pool - sum(p.money[key] for p in old + (signed if key == "nil" else [])), 0.0)
+        cand = [p for p in rank[:top] if id(p) in new_ids and (key == "rev" or all(p is not q for q in signed))]
         for p, a in zip(cand, _share([np.exp(wt * tz[id(p)]) for p in cand], free)):
             p.money[key] = float(int(a // 100) * 100)     # whole hundreds, rounded down: never over the pool
 
@@ -223,12 +232,12 @@ def offseason(cfg, league, year: int, records: dict | None = None) -> None:
         for k in ("rev", "nil"):
             b[k] = b[k] + phase8.SMOOTH * (tg[k] - b[k])
         # a shrinking pool still honors the deals its returners hold
-        deals = [p.money for p in roster(t) if getattr(p, "money", None) is not None]
+        deals = [p.money for p in roster(t) if paid(p)]
         b["rev"] = max(b["rev"], sum(d["rev"] for d in deals))
         b["nil"] = max(b["nil"], sum(d["nil"] for d in deals) / phase8.NIL_COMMIT)
     z = _value_z(cfg, league)
     for t in league.teams:
-        _allocate(cfg, league, t.tid, z, [p for p in roster(t) if getattr(p, "money", None) is None])
+        _allocate(cfg, league, t.tid, z, [p for p in roster(t) if not paid(p)])
 
 
 def team_json(league, tid: int) -> dict:
