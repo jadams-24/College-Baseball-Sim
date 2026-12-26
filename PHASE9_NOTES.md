@@ -21,7 +21,7 @@ class during the season and one transfer portal after Omaha. The user has the sa
 
 **Simplifications of this version.**
 - The class is recruited beside the games and signs when the regular season ends. Real seniors sign in November.
-- One class at a time; no decommitments, services, showcases, pipelines, JUCO or D2 seasons (9B).
+- Junior college and D2 have players but no teams or games (`program/lower.py`).
 - Revenue share is still paid by the staff.
 
 **A dynasty saved before this version** opens a board in the week it is in, with the weeks that are left.
@@ -48,3 +48,19 @@ class during the season and one transfer portal after Omaha. The user has the sa
 - An offer under or over the ask moves interest by the formula the user's offers use. The race shows what each rival has offered.
 - What a recruit signs for is his deal on the roster (`write_deals`); his revenue share still comes from the staff.
 - `scripts/check_recruiting.py`: no program over budget in any year, scholarships 84 to 91% used in every tier, talent spread and tier gaps where they were. Mid and low collectives keep most of their NIL: only the top fifth of a class asks for any.
+
+## Install 9B, recruiting depth (2026-12-25)
+`program/scouting.py`, `program/lower.py`, `program/draft.py`, and additions to `program/recruiting.py` `Board`.
+- **Four scouting services** rank every recruit, each with its own strengths, and share some of their errors. The board's rank and stars are their consensus. AI staffs believe half of the shared error, so the players everyone misses really do slip: about 10 of the true top 300 are ranked below 1,000.
+- **Your coaches** file the reports. Each has an accuracy, a region he knows and a hidden blind spot that pushes one rating up or down as he watches. Once players he scouted arrive, the Showcases & Coaches screen shows how far his reports were off.
+- **Showcases**: the assistant can cover one for 24 hours of the week's budget. Open tryouts draw the recruits who skip the circuit.
+- **Pipelines** start from the real 2025 rosters by home state and follow the players on the roster. New dynasties' players have home states.
+- **Official visits** are worth more on a home weekend and more again when the series is won, for every program; at most five visitors a weekend for the user.
+- **Second thoughts**: a commitment is verbal until signing day. A recruit who wavers gives his school a week. Anyone can work on another school's commitment.
+- **Next year's class**: juniors can be watched, messaged and called from the same weekly hours. Next season they are the seniors, with talent that has moved.
+- **Draft day**: 600 picks. The Division I ones are the offseason plan's. About 100 high-school signees are drafted and about 65 turn pro. NIL can answer a bonus.
+- **Junior college and D2**: the best unsigned recruits and the best players the portal left out play on, develop, and come back into the portal; about 185 a year land in Division I.
+
+**Checks** (`scripts/check_recruiting.py`, 12 years, 2 seeds): SD of team strength .49 (fresh leagues .492), P4 mean .56 (.566), spread of talent .13 and .80 (.132 and .793). In-state shares .42 / .51 / .40 by tier against real .43 / .45 / .39; within 300 miles .60 / .70 / .65 against .59 / .64 / .65.
+
+**Left for later**: NCAA contact, quiet and dead periods, home visits, hiring and firing coaches (Phase 11), dealbreakers, NIL that falls through, full D2 and junior college seasons (career mode).
