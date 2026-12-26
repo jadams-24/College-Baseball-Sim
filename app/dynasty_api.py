@@ -704,9 +704,9 @@ def _rec(did: str, fn, save: bool = True):
 
 
 @router.get("/api/dynasties/{did}/recruiting")
-def recruiting_board(did: str, kind: str = "hs", view: str = "all", pos: str = "", stars: int = 0, state: str = "", q: str = "", sort: str = "rank", page: int = 0):
+def recruiting_board(did: str, kind: str = "hs", view: str = "all", pos: str = "", stars: int = 0, state: str = "", q: str = "", sort: str = "rank", page: int = 0, event: int = -1, taken: bool = False):
     """A page of a recruiting board (kind hs or portal; view all, targets or class)."""
-    return _rec(did, lambda d: rec_mod.board_json(d, kind, view, pos, stars, state, q, sort, page), save=False)
+    return _rec(did, lambda d: rec_mod.board_json(d, kind, view, pos, stars, state, q, sort, page, event, taken), save=False)
 
 
 @router.get("/api/dynasties/{did}/recruiting/{kind}/{i}")
@@ -730,6 +730,39 @@ def recruit_assist(did: str, body: AssistIn):
         r[body.kind].assist = bool(body.on)
         return {"assist": bool(body.on)}
     return _rec(did, go)
+
+
+class SendIn(BaseModel):
+    k: int
+    on: bool
+
+
+class NilIn(BaseModel):
+    i: int
+    nil: float
+
+
+@router.get("/api/dynasties/{did}/recruiting-staff")
+def recruiting_staff(did: str):
+    """The user's coaches and his pipelines."""
+    return _rec(did, rec_mod.staff_json, save=False)
+
+
+@router.post("/api/dynasties/{did}/recruiting/showcase")
+def recruiting_showcase(did: str, body: SendIn):
+    """Send the graduate assistant to a showcase. Returns the board's head."""
+    return _rec(did, lambda d: rec_mod.send(d, body.k, body.on))
+
+
+@router.get("/api/dynasties/{did}/draft-day")
+def draft_day(did: str):
+    """The MLB draft: every pick, the user's players and his signees' odds of turning pro."""
+    return _rec(did, rec_mod.draft_json)
+
+
+@router.post("/api/dynasties/{did}/draft-day/nil")
+def draft_nil(did: str, body: NilIn):
+    return _rec(did, lambda d: rec_mod.draft_nil(d, body.i, body.nil))
 
 
 @router.post("/api/dynasties/{did}/portal/open")

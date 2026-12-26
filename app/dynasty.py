@@ -166,6 +166,7 @@ class Dynasty:
         self.skip = np.zeros(0, bool)
         self.persuade: dict = {}                 # pid -> whether the offseason's persuasion attempt kept him (Players Leaving)
         self.rotation = False                    # the user set his own rotation this season (the Lineup tab): his weekend starters go in order
+        self.juniors = None                      # last year's board of high-school juniors, this year's seniors (app/recruiting.py)
         self.recruit: dict | None = None         # this year's recruiting boards (app/recruiting.py)
         self.archive: dict | None = None         # what the dynasty remembers across years (app/history.py)
         self.pref_lineup: list | None = None     # the user's preferred starting nine in batting order (the Lineup tab); None: the AI picks
@@ -253,7 +254,7 @@ class Dynasty:
         else:
             info = roster.apply_offseason(self.cfg, self.league, plan, off_rng, kept=kept, hold={self.tid}, records=self._money_recs)      # the season's results move the programs too
         self.persuade, self._plan, self._risk = {}, None, None
-        self.offseason = dict(info["teams"][self.tid], year=nxt, left_by_class=info["left"], arrived_by_class=info["arrived"], returned=info["returned"], persuaded=len(kept), class_rank=info.get("class_rank"), review=done["leaders"])      # the finished year's leaders: newcomers now sit in some of their roster slots
+        self.offseason = dict(info["teams"][self.tid], year=nxt, left_by_class=info["left"], arrived_by_class=info["arrived"], returned=info["returned"], persuaded=len(kept), class_rank=info.get("class_rank"), coaches=info.get("coaches") or [], review=done["leaders"])      # the finished year's leaders: newcomers now sit in some of their roster slots
         if not self.camp_open():                 # camp off (config.phase8): nothing to cut
             self._next_season()
         return self.offseason
@@ -279,6 +280,8 @@ class Dynasty:
         self.offseason["movers"] = movers
         self._next_season()
         self.news += [{"date": self.date_now(), "text": x} for x in movers]
+        from config.phase9 import COACHES
+        self.news += [{"date": self.date_now(), "text": f"{dict(COACHES)[role]} {out} takes another job. {came} replaces him."} for role, out, came in self.offseason.get("coaches", [])]
         return self.offseason
 
     def _last_uids(self) -> set:
@@ -1002,7 +1005,7 @@ def save_bytes(d: Dynasty) -> bytes:
              # everything but the fitted tables, which the live Manager of the loading process supplies
              "mgr_state": {k: v for k, v in vars(d.mgr).items() if k not in MANAGER_STATIC} if d.mgr else {},
              "s": (d._s_sched, d._s_games, d._s_cancel, d._s_post, d._s_len),
-             "recruit": getattr(d, "recruit", None), "archive": getattr(d, "archive", None), "rotation": getattr(d, "rotation", False),
+             "recruit": getattr(d, "recruit", None), "juniors": getattr(d, "juniors", None), "archive": getattr(d, "archive", None), "rotation": getattr(d, "rotation", False),
              "history": getattr(d, "history", []), "offseason": getattr(d, "offseason", None), "persuade": getattr(d, "persuade", {}),      # Phase 8: finished years, the last offseason's moves
              "runner": d.runner.save_bytes() if d.runner is not None else None}
     _Pickler(buf, ext).dump(state)
@@ -1027,6 +1030,7 @@ def load_bytes(cfg, data: bytes) -> Dynasty:
     d.history, d.offseason, d.persuade = st.get("history", []), st.get("offseason"), st.get("persuade", {})
     d.archive, d.rotation = st.get("archive"), st.get("rotation", False)
     d.recruit = st.get("recruit")
+    d.juniors = st.get("juniors")
     d.dropped = st.get("dropped")
     if d.dropped is None:               # a save from before 2026-11-26: the dropped slots redrawn from their own stream (the same draw)
         d.dropped = (schedule_mask(d.schedule, len(d.league.teams), np.random.Generator(np.random.PCG64(d._s_len)))

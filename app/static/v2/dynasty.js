@@ -28,8 +28,8 @@
   }
   function setScreen(name) { D.screen = name; render(); }
   // the top bar's tabs group the screens: Hub (and the year in review), Roster (roster, stats), Schedule (schedule, standings, postseason)
-  const GROUPS = { hub: ["hub"], roster: ["roster", "stats", "budget"], schedule: ["schedule", "standings", "postseason"], lineup: ["lineup"], recruiting: ["recruiting", "rectargets", "recclass"], portal: ["portal", "potargets", "poclass"], draft: ["prospects", "mock", "program"], history: ["history", "awards", "records", "alumni"] };
-  const LABEL = { hub: "Hub", roster: "Roster", stats: "Stats", schedule: "Schedule", standings: "Standings", postseason: "Postseason", summary: "Year in review", lineup: "Lineup", budget: "Budget", recruiting: "The board", rectargets: "Your targets", recclass: "Your class", portal: "The portal", potargets: "Your targets", poclass: "Your transfers",
+  const GROUPS = { hub: ["hub"], roster: ["roster", "stats", "budget"], schedule: ["schedule", "standings", "postseason"], lineup: ["lineup"], recruiting: ["recruiting", "rectargets", "recclass", "recjuniors", "recstaff"], portal: ["draftday", "portal", "potargets", "poclass"], draft: ["prospects", "mock", "program"], history: ["history", "awards", "records", "alumni"] };
+  const LABEL = { hub: "Hub", roster: "Roster", stats: "Stats", schedule: "Schedule", standings: "Standings", postseason: "Postseason", summary: "Year in review", lineup: "Lineup", budget: "Budget", recruiting: "The board", rectargets: "Your targets", recclass: "Your class", recjuniors: "Next year's class", recstaff: "Showcases & coaches", draftday: "MLB draft day", portal: "The portal", potargets: "Your targets", poclass: "Your transfers",
                   prospects: "Top 100 prospects", mock: "Mock draft", program: "Your program",
                   history: "Year by year", awards: "Awards", records: "Record books", alumni: "Former players" };
   function tabOf(screen) { for (const [tab, scs] of Object.entries(GROUPS)) if (scs.includes(screen)) return tab; return "hub"; }
@@ -47,7 +47,7 @@
                   active: where === "dyn" ? tabOf(D.screen) : null, date: dateText(h.date, { weekday: true }), phase: `Year ${h.year} · ${STAGE[h.stage] || h.stage}`,
                   advance: where === "dyn" && h.stage !== "done" && !h.running });
   }
-  function goto(tab) { if (!D.id) return; const target = tab === "hub" ? "hub" : GROUPS[tab] ? GROUPS[tab][0] : "hub"; show("dyn"); if (D.screen !== target) setScreen(target); else { refresh(); } }
+  function goto(tab) { if (!D.id) return; const target = tab === "hub" ? "hub" : tab === "portal" ? "portal" : GROUPS[tab] ? GROUPS[tab][0] : "hub"; show("dyn"); if (D.screen !== target) setScreen(target); else { refresh(); } }
   function advance() { if (D.id && !LD.locked()) busy(async () => { if (D.hub.pending) { await playPending($("#tb-advance")); return; } await simTo("game", $("#tb-advance")); }); }
 
   // ---- the season strip at the top of the hub: record, conference record, RPI rank, week, games ----
@@ -210,7 +210,7 @@
     renderSubnav();
     const fn = { hub: renderHub, schedule: renderSchedule, standings: renderStandings, stats: renderStats, roster: renderRoster, lineup: renderLineup, postseason: renderPostseason, summary: renderSummary, budget: renderBudget,
                  prospects: renderProspects, mock: renderMock, program: renderProgram, history: renderHistory, awards: renderAwards, records: renderRecords, alumni: renderAlumni,
-                 recruiting: rec("hs", "all"), rectargets: rec("hs", "targets"), recclass: rec("hs", "class"), portal: rec("portal", "all"), potargets: rec("portal", "targets"), poclass: rec("portal", "class") }[D.screen] || renderHub;
+                 recruiting: rec("hs", "all"), rectargets: rec("hs", "targets"), recclass: rec("hs", "class"), recjuniors: rec("jr", "all"), recstaff: () => window.cbsRecruiting.renderStaff(), draftday: () => window.cbsRecruiting.renderDraft(), portal: rec("portal", "all"), potargets: rec("portal", "targets"), poclass: rec("portal", "class") }[D.screen] || renderHub;
     const cached = { schedule: false, standings: !!D.cache.standings, stats: !!D.cache.stats, roster: !!D.cache.roster, lineup: !!D.cache.lineup, budget: !!D.cache.budget, postseason: false, summary: false, hub: true,
                      prospects: !!D.cache.draft, mock: !!D.cache.draft, program: !!D.cache.draft, history: !!D.cache.history, awards: !!D.cache.history, records: !!D.cache.records, alumni: !!D.cache.history }[D.screen];
     if (!cached) $("#dyn-main").innerHTML = LD.skeletonPanel(LABEL[D.screen] || "", D.screen === "standings" ? 12 : 14, D.screen === "roster" || D.screen === "stats" ? 8 : 5);
@@ -761,13 +761,14 @@
       ${awardsPanel(s.awards)}
       <div class="panel offseason"><div class="hdr">Offseason <span class="sub">into Year ${s.next_year}</span></div><div class="body">
         ${s.camp ? `<div class="muted">Make your cuts above to start Year ${s.next_year}.</div><div class="row"><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
-        : s.can_advance && s.portal ? `<div class="steps"><b>1. Players leaving</b> above: ask the ones you want to stay. <b>2. Transfer portal</b>: fill your openings from other programs and junior colleges. <b>3. Roster cuts</b>, then Year ${s.next_year}.</div>
-          <div class="row">${s.portal === "closed" ? `<button class="go" id="next-year" data-portal="open">Open the transfer portal</button><button id="skip-portal" title="your staff works the portal; you make the cuts">Let the staff handle the portal</button>` : `<button class="go" id="to-portal">${s.portal === "open" ? "Back to the portal" : "Finish at the portal"}</button>`}<button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
+        : s.can_advance && s.portal ? `<div class="steps"><b>1. Players leaving</b> above: ask the ones you want to stay. <b>2. MLB draft</b>: see who is picked, and try to keep your drafted signees. <b>3. Transfer portal</b>: fill your openings. <b>4. Roster cuts</b>, then Year ${s.next_year}.</div>
+          <div class="row">${s.portal === "closed" ? `<button class="go" id="to-draft">MLB draft day</button><button id="next-year" data-portal="open">Open the transfer portal</button><button id="skip-portal" title="your staff works the portal; you make the cuts">Let the staff handle the portal</button>` : `<button class="go" id="to-portal">${s.portal === "open" ? "Back to the portal" : "Finish at the portal"}</button>`}<button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
         : s.can_advance ? `<div class="muted">Running the offseason: every player who stays moves up a class on the five-year clock and develops, the players listed above leave, and newcomers and camp invitees arrive. Then you cut the roster down and the new season starts.</div>
           <div class="row"><button class="go" id="next-year">Run the offseason</button><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`
         : `<div class="muted">${s.done ? "This dynasty was started before class years existed, so it ends here. Start a new dynasty to play on into Year 2." : "The offseason opens when the season is over."}</div><div class="row"><button class="btn-ghost" id="to-main">Back to the main screen</button></div>`}</div></div>
       ${s.history && s.history.length ? `<div class="panel"><div class="hdr">Program history</div><div class="body tight"><table class="tbl"><tr><th>Year</th><th class="num">Record</th><th class="num">Conf</th><th class="num">RPI</th><th>Postseason</th><th>National champion</th></tr>${s.history.map((y) => `<tr><td class="num">${y.year}</td><td class="num">${y.record[0]}-${y.record[1]}</td><td class="num">${y.conf_record[0]}-${y.conf_record[1]}</td><td class="num">${y.rpi_rank ? "#" + y.rpi_rank : "–"}</td><td>${esc(y.result)}</td><td>${esc(y.champion || "–")}</td></tr>`).join("")}</table></div></div>` : ""}`;
     const ny = $("#next-year");
+    const td = $("#to-draft"); if (td) td.addEventListener("click", () => setScreen("draftday"));
     const tp = $("#to-portal"); if (tp) tp.addEventListener("click", () => setScreen("portal"));
     const sk = $("#skip-portal"); if (sk) sk.addEventListener("click", () => busy(async () => {
       if (!(await window.cbsDialog.confirm({ title: "Transfer portal", text: "Let the staff handle the portal?", detail: "Your leavers go, your staff fills the openings, and you make the roster cuts next.", ok: "Go ahead" }))) return;

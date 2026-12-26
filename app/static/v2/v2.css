@@ -739,7 +739,7 @@ details.body > summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
 .stars { color: var(--stat); letter-spacing: 1px; font-size: 12px; white-space: nowrap; text-shadow: none; } .stars i { color: rgba(255, 255, 255, .16); font-style: normal; }
 .rr { font: 700 13px/1 var(--font-mono); white-space: nowrap; } .rr.r20 { color: var(--r20); } .rr.r40 { color: var(--r40); } .rr.r50 { color: var(--r50); } .rr.r60 { color: var(--r60); } .rr.r70 { color: var(--r70); }
 .race { min-width: 118px; } .race .mbar { margin: 0 0 3px; height: 6px; } .race span { font-size: 11px; }
-.rrow { display: grid; grid-template-columns: 150px 1fr 48px; gap: 8px; align-items: center; min-height: 26px; } .rrow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .rrow.me .nm { color: var(--good); font-weight: 700; } .rrow .mbar { margin: 0; }
+.rrow { display: grid; grid-template-columns: 140px 1fr 92px; gap: 8px; align-items: center; min-height: 26px; } .rrow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .rrow.me .nm { color: var(--good); font-weight: 700; } .rrow .mbar { margin: 0; }
 .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .act { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; min-height: 44px; padding: 6px 10px; text-align: left; }
 .act span { font: 500 11px/1 var(--font-body); text-transform: none; letter-spacing: 0; opacity: .85; }
 .pitchsel, .offer label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); margin: 8px 0 4px; } .offer { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 4px; } .offer label { margin: 0; } .offer input { width: 96px; }
@@ -748,3 +748,12 @@ details.body > summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
 @media (max-width: 1250px) { .rec-strip { grid-template-columns: 1fr 1fr; } .rec-strip .wide { grid-column: 1 / -1; } }
 @media (max-width: 1100px) { .rec-grid { grid-template-columns: 1fr; } #rec-side { position: static; } .rec-card > .body { max-height: none; } }
 .rec-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; margin-bottom: 10px; } .rec-facts > div { display: flex; flex-direction: column; gap: 2px; } .rec-facts .k { color: var(--muted); font-size: 11px; } .rec-facts b { font-size: 18px; }
+
+/* recruiting depth: showcases, coaches, the services, draft day (2026-12-25) */
+.rec-strip .early { grid-column: 3 / -1; } .early span:last-child { line-height: 1.5; max-width: 720px; }
+.rec-two { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: var(--gap); margin-top: var(--gap); align-items: start; }
+.svc { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; } .svc > div { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--line); padding: 3px 0; cursor: help; } .svc b { color: var(--stat); }
+.rec-strip .wknd { grid-column: 1 / -1; border-top: 1px solid var(--line); border-right: none; flex-direction: row; align-items: baseline; gap: 12px; flex-wrap: wrap; } .rec-strip .wknd b.mono { font-size: 14px; }
+.nilask { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); } .nilask input { width: 100px; }
+.rec-two.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .rec-two.even .tbl td { padding-left: 7px; padding-right: 7px; }
+@media (max-width: 1100px) { .rec-two, .rec-two.even { grid-template-columns: 1fr; } }

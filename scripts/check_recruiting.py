@@ -126,13 +126,16 @@ def one(seed: int, years: int, verbose=True, me=120, hands_on=False) -> list:
     from engine import positions
     positions.shape(cfg, L, rc.stream(seed, 0, 6))
     value = roster.recruited_fit()["value"]
-    from program import money
+    from program import money, scouting
+    scouting.settle_homes(L, seed)
     money.setup(cfg, L, seed, 1)
+    juniors = None
     rows = [dict(stats(L, value), strength=[t.o + t.d for t in L.teams])]
     for y in range(1, years + 1):
         t0 = time.time()
         rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence((seed, y))))
-        hs = rc.hs_board(cfg, L, seed, y, me)
+        hs = rc.hs_board(cfg, L, seed, y, me, juniors=juniors)
+        juniors = rc.jr_board(cfg, L, seed, y, me)
         odds = roster.buckets(L)
         rc.fund_class(hs, L, lambda p: roster.stay_rate(p, odds[p.pid]))
         hs.budget = {"sch": float(hs.funds[me, 0]), "nil": float(hs.funds[me, 1])}        # the scripted coach has what his staff would have
@@ -141,11 +144,15 @@ def one(seed: int, years: int, verbose=True, me=120, hands_on=False) -> list:
         while not hs.closed:
             if hands_on:
                 coach(hs)
-            hs.step(); weeks.append(int((hs.to >= 0).sum()))
+            home = rng.random(len(L.teams)) < 0.5
+            hs.step(np.where(home, c9.VISIT_HOME + c9.VISIT_WON * (rng.random(len(home)) < 0.5), c9.VISIT_ROAD)); weeks.append(int((hs.to >= 0).sum()))
         t2 = time.time()
         rec = season(L, rng)
         rc.season_over(L, rec)
         plan = roster.plan_offseason(L, np.random.Generator(np.random.PCG64(np.random.SeedSequence((seed, y, 1)))), None, cfg)
+        from program import draft, lower
+        dr = draft.run(L, plan, hs, rng)
+        pros = draft.settle(dr, hs)
         ent = rc.entrants(L, plan)
         need = rc.openings(L, plan, hs.signees())
         po = rc.portal_board(cfg, L, seed, y, me, ent, need)
@@ -163,6 +170,16 @@ def one(seed: int, years: int, verbose=True, me=120, hands_on=False) -> list:
         over = sum(1 for b in (hs, po) for x in L.teams if (b.deal[b.to == x.tid].sum(axis=0) > b.funds[x.tid] + 1e-3).any())
         rc.write_deals((hs, po), L)
         info = rc.run_offseason(cfg, L, plan, hs, po, np.random.Generator(np.random.PCG64(np.random.SeedSequence((seed, y, 2)))))
+        scouting.move_pipelines(L)
+        lo = [i for i, p in enumerate(po.players) if p is not None and getattr(p, "lower_k", None) is not None]
+        in_ = [i for i in lo if po.to[i] >= 0]
+        if verbose:
+            print(f"   draft {len(dr['picks'])} picks, {len(dr['hs'])} high school, {len(pros)} signees turn pro | {len(lo)} back from junior college and D2, {len(in_)} land, best standing {max([float(po.q[i]) for i in lo], default=0):.2f}, mean {np.mean([po.q[i] for i in lo] or [0]):.2f} | lower world {len(lower.people(L))}")
+        lower.after(L, hs, po, rng, y, me)
+        if verbose:
+            from statistics import correlation
+            gems = np.argsort(-hs.v)[:300]
+            print(f"   reopened {(hs.reopened > 0).sum() / max((hs.to >= 0).sum(), 1):.1%} of commitments | consensus rank r {correlation((-hs.rank).tolist(), hs.v.tolist()):.2f} | of the true top 300, ranked below 1000: {(hs.rank[gems] > 1000).sum()} | pipelines {scouting.pipelines(L).sum():.0f}")
         money.offseason(cfg, L, y + 1, rec)
         use = {t: tuple(round(float(np.mean([sum(p.money[k] for p in money.roster(x)) / max(L.money["teams"][x.tid][q], 1) for x in L.teams if x.tier == t])), 2) for k, q in (("sch", "eq"), ("nil", "nil"))) for t in aid}
         if verbose:
