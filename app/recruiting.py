@@ -37,6 +37,10 @@ def ensure(d) -> dict | None:
         if d.stage == "regular":
             left = max(1, min(c9.HS_WEEKS, 1 + sum(1 for x in range(int(d.today) + 1, d.last_date() + 1) if x % 7 == 0)))
         r = d.recruit = {"year": d.year, "hs": rc.hs_board(d.cfg, d.league, d.seed, d.year, d.tid, left), "portal": None}
+        from app.dynasty import ensure_money
+        ensure_money(d)
+        odds = d.risk()
+        rc.fund_class(r["hs"], d.league, lambda p: odds[p.pid][0])
     if r["hs"].budget is None:
         r["hs"].budget = budget(d)
     return r
@@ -98,6 +102,8 @@ def open_portal(d) -> dict:
         need = rc.openings(d.league, plan, r["hs"].signees(), kept)
         r["portal"] = rc.portal_board(d.cfg, d.league, d.seed, d.year, d.tid, rc.entrants(d.league, plan, kept), need)
         r["portal"].budget = budget(d)
+        if r["hs"].funds is not None:
+            rc.fund_portal(r["portal"], d.league, lambda p: float((plan[p.pid]["stays"] or p.pid in kept) and p.year != "5th"), r["hs"])
     return r
 
 
@@ -114,14 +120,11 @@ def finish(d, plan: dict, kept: set, rng, records: dict) -> dict:
     po, hs = r["portal"], r["hs"]
     while not po.closed:
         po.step()
+    rc.write_deals((hs, po), d.league)
     for b in (hs, po):
-        for p in b.players:
-            if p is not None:
-                p.money = None
-        for i, o in b.offers.items():                                    # the offers he signed for are his deal
-            if b.to[i] == d.tid:
-                p = b.players[i]
-                p.money = {"sch": o["sch"], "rev": 0.0, "nil": o["nil"], "in_state": p.home[0] == rc.fixed()["state"][d.tid]}
+        for i, o in b.offers.items():                                    # a class from before the staffs had budgets: the user's offers still stand
+            if b.to[i] == d.tid and b.players[i].money is None:
+                b.players[i].money = {"sch": o["sch"], "rev": None, "nil": o["nil"], "in_state": b.players[i].home[0] == rc.fixed()["state"][d.tid]}
     went = {int(p.uid): int(po.to[i]) for i, p in enumerate(po.players) if p is not None and p.uid >= 0}
     ranks = {"hs": class_rank(d, hs)[d.tid], "portal": class_rank(d, po)[d.tid]}
     rc.season_over(d.league, records)
@@ -161,8 +164,8 @@ def budget(d) -> dict:
         b = r["hs"]
         for i in b.mine():
             o = b.offers.get(i)
-            sch -= o["sch"] if o else float(b.ask[i])
-            nil -= o["nil"] if o else 0.0
+            sch -= o["sch"] if o else float(b.deal[i, 0] if b.funds is not None else b.ask[i])
+            nil -= o["nil"] if o else float(b.deal[i, 1])
     return {"sch": round(max(sch, 0.0), 2), "nil": round(max(nil, 0.0), -2)}
 
 
@@ -205,6 +208,15 @@ def ranges(b, i: int) -> dict:
     return out
 
 
+def _aid(b, i: int, j: int) -> dict | None:
+    """What a school has offered him: the user's offer, or its staff's."""
+    if not b.offered[i, j]:
+        return None
+    if j == 0 and i in b.offers:
+        return {"sch": b.offers[i]["sch"], "nil": b.offers[i]["nil"]}
+    return None if b.funds is None else {"sch": round(float(b.staff_offer[i, j, 0]), 2), "nil": round(float(b.staff_offer[i, j, 1]))}
+
+
 def _race(d, b, i: int) -> list:
     """The schools in it, the leader first, each with its interest against the leader's (100)."""
     t = b.total()[i]
@@ -216,7 +228,7 @@ def _race(d, b, i: int) -> list:
     out = []
     for j in sorted(np.nonzero(c)[0], key=lambda j: -t[j]):
         s = int(b.cand[i, j])
-        out.append({"tid": s, "team": d.tname(s), "abbr": d.tabbr(s), "me": s == d.tid, "interest": int(round(100 * float(np.exp((t[j] - top) / 1.4)))), "offered": bool(b.offered[i, j])})
+        out.append({"tid": s, "team": d.tname(s), "abbr": d.tabbr(s), "me": s == d.tid, "interest": int(round(100 * float(np.exp((t[j] - top) / 1.4)))), "offered": bool(b.offered[i, j]), "aid": _aid(b, i, int(j))})
     mine = [x for x in out if x["me"]]
     cut = out[:keep]
     return cut + [x for x in mine if x not in cut]

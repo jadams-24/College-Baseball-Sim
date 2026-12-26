@@ -129,3 +129,42 @@ def test_a_school_left_to_its_staff_gets_what_an_ai_school_gets():
     before = b.offered[:, rc.MINE].copy()
     b.step()
     assert (b.offered[:, rc.MINE] == before).all()
+
+
+def _within(b) -> None:
+    """Signed deals and open offers fit every program's money; nobody signs without a deal on the books."""
+    use = np.zeros_like(b.funds)
+    i = np.nonzero(b.to >= 0)[0]
+    np.add.at(use, b.to[i].astype(int), b.deal[i])
+    r, j = np.nonzero(b.offered & (b.to < 0)[:, None])
+    np.add.at(use, b.cand[r, j].astype(int), b.staff_offer[r, j])
+    assert (use <= b.funds + [1e-3, 1.0]).all()
+
+
+def test_every_program_keeps_to_its_budget():
+    """The AI staffs' offers, like the user's, never promise more than the program has; a school with no money still fills its class,
+    and money moves recruits: the same school signs worse players when its pools are empty."""
+    from engine.league import build_league
+    from program import money
+    cfg = phase2.load()
+    got = {}
+    for rich in (True, False):
+        L = build_league(cfg, np.random.Generator(np.random.PCG64(np.random.SeedSequence(5))))
+        roster.draw_classes(L, np.random.default_rng(1)) if not getattr(L.players[0], "year", "") else None
+        money.setup(cfg, L, 5)
+        b = rc.hs_board(cfg, L, 5, 1, TID)
+        k = roster.buckets(L)
+        rc.fund_class(b, L, lambda p: roster.stay_rate(p, k[p.pid]))
+        assert (b.funds[:, 0] > 0).mean() > 0.95
+        if not rich:
+            b.funds[:60] = 0.0
+        while not b.closed:
+            b.step()
+            _within(b)
+        got[rich] = np.mean([b.v[b.to == t].mean() for t in range(60) if (b.to == t).any()])
+        assert (b.to >= 0).sum() > 2600
+        if not rich:
+            assert b.deal[(b.to >= 0) & (b.to < 60)].sum() == 0
+        rc.write_deals((b,), L)
+        assert all(b.players[i].money["rev"] is None for i in b.mine())
+    assert got[False] < got[True] - 0.05

@@ -405,14 +405,15 @@ class Board:
         self.when = np.zeros(n, np.int8)
         self.closed = False
 
-        # money: his asks, fixed for the class (config.phase9 ASK)
-        tiers = [t.tier for t in league.teams]
-        self.ask_of = {t: np.clip(np.round((c9.ASK[t][0] + c9.ASK[t][1] * self.q) / 0.25) * 0.25, 0, 1) for t in ("p4", "mid", "low")}
-        tier_me = tiers[me]
-        self.ask = self.ask_of[tier_me].astype(np.float32)
-        typical = phase8.NIL_BASE
+        # money: what he asks of each school on his list, fixed for the class (config.phase9 ASK)
+        tiers = ("p4", "mid", "low")
         x = np.maximum(self.q - c9.NIL_ASK_FROM, 0) / (1 - c9.NIL_ASK_FROM)
-        self.nil_ask = (np.round(c9.NIL_ASK_SHARE * x ** 2 * typical["p4" if tier_me == "p4" else tier_me] / 1000) * 1000).astype(np.float32)
+        ask = np.stack([np.clip(np.round((c9.ASK[t][0] + c9.ASK[t][1] * self.q) / 0.25) * 0.25, 0, 1) for t in tiers], axis=1)
+        nil = np.stack([np.round(c9.NIL_ASK_SHARE * x ** 2 * phase8.NIL_BASE[t] / 1000) * 1000 for t in tiers], axis=1)
+        tier = np.array([tiers.index(t.tier) for t in league.teams])[self.cand.astype(int)]
+        self.asks = np.stack([np.take_along_axis(ask, tier, axis=1), np.take_along_axis(nil, tier, axis=1)], axis=2).astype(np.float32)       # (recruit, column, scholarship and NIL)
+        self.ask, self.nil_ask = self.asks[:, MINE, 0], self.asks[:, MINE, 1]
+        self._no_funds()
 
         # the user's side: what he has learned and what he has ordered
         self.known = np.zeros((n, 3), bool)
@@ -427,6 +428,66 @@ class Board:
         self.budget = None                                                # {"sch", "nil"} for his offers; None: no limit
         self.visit_week = 1 if kind == "portal" else min(c9.VISIT_WEEK, max(1, int(weeks) // 3))
         self.seed = int(rng.integers(2 ** 62))
+
+    # ---- money --------------------------------------------------------------------------------------------------------------
+    def _no_funds(self) -> None:
+        n, K = self.base.shape
+        self.funds = None                                                 # (program, 2): scholarships and NIL its staff can promise and sign here; None: no limit
+        self.staff_offer = np.zeros((n, K, 2), np.float32)                # the staffs' open offers (the user's staff's in column 0)
+        self.staff_pts = np.zeros((n, K), np.float32)
+        self.deal = np.zeros((n, 2), np.float32)                          # what he signed for
+        self.by_staff = np.zeros(n, bool)                                 # the user's staff signed him, not an offer of the user's
+
+    def __setstate__(self, d: dict) -> None:
+        self.__dict__.update(d)
+        if "deal" not in d:                                              # a board saved before the staffs had budgets plays on without them
+            self._no_funds()
+            self.asks = np.stack([np.repeat(self.ask[:, None], self.base.shape[1], 1), np.repeat(self.nil_ask[:, None], self.base.shape[1], 1)], axis=2)
+
+    def _left(self) -> np.ndarray | None:
+        """(program, 2): what each staff has left after the players it signed. The user's staff has what his own offers leave."""
+        if self.funds is None:
+            return None
+        x = self.funds.astype(float).copy()
+        i = np.nonzero(self.to >= 0)[0]
+        np.subtract.at(x, self.to[i].astype(int), self.deal[i])
+        if self.budget is not None:
+            mine = self.promised()
+            signed = self.deal[(self.to == self.me) & self.by_staff].sum(axis=0)
+            x[self.me] = np.minimum(self.funds[self.me] - signed, [self.budget["sch"] - mine[0], self.budget["nil"] - mine[1]])
+        return np.maximum(x, 0.0)
+
+    def _make_offers(self, r, j, sch, order) -> None:
+        """Every staff prices its targets, its favorites first: the ask while the money lasts, then what is left, then a roster spot
+        with no aid. A staff with money to spare goes a step over the ask. Open offers count against the money until he decides."""
+        step = c9.OFFER_STEPS[1]
+        left = self._left()
+        got = np.zeros((len(r), 2), np.float32)
+        if left is None:
+            got[:] = self.asks[r, j]
+        else:
+            seq = np.lexsort((order, sch))
+            for k in seq:
+                s_, (a, b) = sch[k], self.asks[r[k], j[k]]
+                x = min(float(a), math.floor(left[s_, 0] / step + 1e-6) * step)
+                y = min(float(b), math.floor(left[s_, 1] / 1000) * 1000.0)
+                left[s_] -= (x, y)
+                got[k] = x, y
+            for k in seq:
+                s_ = sch[k]
+                if got[k, 0] >= self.asks[r[k], j[k], 0] and got[k, 0] < 1.0 and left[s_, 0] >= step:
+                    got[k, 0] += step
+                    left[s_, 0] -= step
+        self.staff_offer[r, j] = got
+        self.staff_pts[r, j] = self._offer_points(r, j, got[:, 0], got[:, 1])
+
+    def _offer_points(self, r, j, sch, nil) -> np.ndarray:
+        """Interest from an offer beyond the standard one: above or below his asks, more for a recruit who cares about money."""
+        care = 0.6 + 3.0 * self.w[r, MONEY]
+        a, b = self.asks[r, j, 0], self.asks[r, j, 1]
+        x = c9.OFFER_SLOPE * care * (sch - a)
+        x = x + np.where(b > 0, c9.NIL_SLOPE * care * (np.minimum(nil / np.maximum(b, 1.0), 1.5) - 1.0), np.where(np.asarray(nil) > 0, 0.15, 0.0))
+        return np.clip(x, -2.5, 1.5)
 
     def _playing_time(self, league, now) -> np.ndarray:
         """(recruit, school) -> 0 to 1: how he compares with the best player who should be back at his position."""
@@ -445,7 +506,7 @@ class Board:
 
     # ---- interest ----------------------------------------------------------------------------------------------------------
     def total(self) -> np.ndarray:
-        return self.base + self.points + c9.OFFER_POINTS * self.offered
+        return self.base + self.points + c9.OFFER_POINTS * self.offered + self.staff_pts
 
     def _open(self) -> np.ndarray:
         """(recruit, column): that program still has room for him."""
@@ -513,7 +574,14 @@ class Board:
         m = np.ceil(c9.AI_TARGETS[0] * self.need[sch[o], b[o]]) + c9.AI_TARGETS[1] / 2
         take = o[pos < m]
         r, j, sch = r[take], j[take], sch[take]
+        cols = slice(MINE if self.assist else MINE + 1, None)             # a staff that moves on takes its offer back
+        own = np.zeros(n, bool); own[list(self.offers)] = True
+        drop = free[:, None] & np.ones((1, K), bool)
+        drop[own, MINE] = False
+        for a in (self.offered, self.staff_pts, self.staff_offer):
+            a[:, cols][drop[:, cols]] = 0
         self.offered[r, j] = True
+        self._make_offers(r, j, sch, -score[r, j])
         count = np.bincount(sch, minlength=len(self.level))
         hrs = self._hours()
         hrs[self.me] = max(hrs[self.me] - self.used_hours(), 0)
@@ -629,14 +697,7 @@ class Board:
             raise ValueError("this class has signed")
 
     def offer_points(self, i: int, sch: float, nil: float) -> float:
-        """Interest from an offer beyond the standard one: above or below his asks, more for a recruit who cares about money."""
-        care = 0.6 + 3.0 * float(self.w[i, MONEY])
-        x = c9.OFFER_SLOPE * care * (sch - float(self.ask[i]))
-        if self.nil_ask[i] > 0:
-            x += c9.NIL_SLOPE * care * (min(nil / float(self.nil_ask[i]), 1.5) - 1.0)
-        elif nil > 0:
-            x += 0.15
-        return float(np.clip(x, -2.5, 1.5))
+        return float(self._offer_points(int(i), MINE, float(sch), float(nil)))
 
     def offer(self, i: int, sch: float, nil: float = 0.0) -> None:
         self._check(i)
@@ -655,11 +716,13 @@ class Board:
         self.passed.discard(i)
         self.offers[i] = {"sch": float(sch), "nil": float(nil), "pts": self.offer_points(i, sch, nil)}
         self.points[i, MINE] += self.offers[i]["pts"]
+        self.staff_pts[i, MINE], self.staff_offer[i, MINE] = 0, 0          # his own offer replaces his staff's
         self.offered[i, MINE] = True
 
     def promised(self) -> tuple:
-        """(scholarships, NIL) in the user's offers, open and accepted."""
-        return sum(o["sch"] for o in self.offers.values()), sum(o["nil"] for o in self.offers.values())
+        """(scholarships, NIL) in the user's offers, open and accepted, and in what his staff signed players for."""
+        st = self.deal[(self.to == self.me) & self.by_staff].sum(axis=0)
+        return sum(o["sch"] for o in self.offers.values()) + float(st[0]), sum(o["nil"] for o in self.offers.values()) + float(st[1])
 
     def drop(self, i: int) -> None:
         """Stop recruiting him: no work, no offer, and the staff leaves him alone."""
@@ -668,7 +731,7 @@ class Board:
             raise ValueError("he has committed")
         self.plan.pop(i, None)
         self.withdraw(i)
-        self.offered[i, MINE] = False
+        self.offered[i, MINE], self.staff_pts[i, MINE], self.staff_offer[i, MINE] = False, 0, 0
         self.passed.add(int(i))
 
     def withdraw(self, i: int) -> None:
@@ -705,6 +768,17 @@ class Board:
     def _commit(self, i: int, tid: int) -> None:
         self.to[i], self.when[i] = tid, self.week
         self.need[tid, self.bucket[i]] -= 1
+        if tid == self.me and i in self.offers:
+            self.deal[i] = self.offers[i]["sch"], self.offers[i]["nil"]
+        else:
+            self.by_staff[i] = tid == self.me
+            j = np.nonzero(self.cand[i] == tid)[0]
+            if len(j) and self.offered[i, j[0]]:
+                self.deal[i] = self.staff_offer[i, j[0]]
+            elif len(j) and self.funds is not None:                        # signing day: his ask, or what is left
+                have = self._spare[tid]
+                self.deal[i] = min(float(self.asks[i, j[0], 0]), math.floor(have[0] / 0.25 + 1e-6) * 0.25), min(float(self.asks[i, j[0], 1]), math.floor(have[1] / 1000) * 1000.0)
+                have -= self.deal[i]
         if tid != self.me:
             self.withdraw(i)
             self.passed.discard(i)
@@ -715,6 +789,11 @@ class Board:
         if self.closed:
             return
         t = self.total()
+        self._spare = self._left()
+        if self._spare is not None:                                       # the offers still open are spoken for
+            r, j = np.nonzero(self.offered & (self.to < 0)[:, None])
+            np.subtract.at(self._spare, self.cand[r, j].astype(int), self.staff_offer[r, j])
+            self._spare = np.maximum(self._spare, 0.0)
         for i in np.argsort(-self.v, kind="stable"):
             if self.to[i] >= 0:
                 continue
@@ -750,6 +829,46 @@ class Board:
             if s_ >= 0:
                 out.setdefault(int(s_), []).append(self.players[i])
         return out
+
+
+# ---- what the programs can spend -------------------------------------------------------------------------------------------
+def funds(league, back) -> np.ndarray:
+    """(program, 2): scholarships and NIL dollars free for newcomers: each program's pools (program/money.py) less the deals of the
+    players it expects back. back: pid -> the chance that he returns (a senior in his last season: 0)."""
+    m = league.money["teams"]
+    out = np.array([[m[t.tid]["eq"], m[t.tid]["nil"] * phase8.NIL_COMMIT] for t in league.teams], float)
+    for p in league.players:
+        if getattr(p, "money", None):
+            x = back(p)
+            out[p.team] -= p.money["sch"] * x, p.money["nil"] * x
+    return np.maximum(out, 0.0)
+
+
+def fund_class(b: Board, league, back) -> None:
+    """The high-school class gets its share of the money that will be free: its spots among all the spots expected to open."""
+    open_ = np.full(len(league.teams), float(N_BATS + N_ARMS))
+    for p in league.players:
+        open_[p.team] -= back(p)
+    share = np.clip(b.start_need.sum(axis=1) / np.maximum(open_, 1.0), 0.0, 1.0)
+    b.funds = funds(league, back) * share[:, None]
+
+
+def fund_portal(b: Board, league, back, hs: Board) -> None:
+    """After Omaha the staying players are known and the high-school class has signed: the portal gets the rest."""
+    x = funds(league, back)
+    i = np.nonzero(hs.to >= 0)[0]
+    np.subtract.at(x, hs.to[i].astype(int), hs.deal[i].astype(float))
+    b.funds = np.maximum(x, 0.0)
+
+
+def write_deals(boards, league) -> None:
+    """Every signed player's deal is what he signed for; his share of the revenue follows with the offseason's (program/money.py)."""
+    st = fixed()["state"]
+    for b in boards:
+        for i, p in enumerate(b.players):
+            if p is not None:
+                to = int(b.to[i])
+                p.money = None if to < 0 or b.funds is None else {"sch": float(b.deal[i, 0]), "rev": None, "nil": float(b.deal[i, 1]), "in_state": p.home[0] == st[to]}
 
 
 # ---- the offseason --------------------------------------------------------------------------------------------------------
